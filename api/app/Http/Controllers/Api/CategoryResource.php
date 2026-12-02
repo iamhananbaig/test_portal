@@ -14,6 +14,7 @@ class CategoryResource extends JsonResource
             'name' => $this->name,
             'is_active' => $this->is_active,
             'questions_count' => $this->whenCounted('questions'),
+            'active_questions_count' => $this->whenCounted('active_questions'),
             'created_at' => $this->created_at,
             'updated_at' => $this->updated_at,
         ];

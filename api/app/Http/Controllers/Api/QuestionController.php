@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreQuestionRequest;
 use App\Models\Question;
 use App\Models\QuestionOption;
+use App\Models\TestQuestion;
 use App\Services\ImageService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -79,15 +80,12 @@ class QuestionController extends Controller
         $question->update($request->validated());
 
         if ($question->type === 'mcq' && $request->has('options')) {
-            $question->options()->delete();
-            foreach ($request->input('options') as $option) {
-                $question->options()->create($option);
-            }
+            $this->syncOptions($question, $request->input('options'));
         }
 
         if ($request->hasFile('question_image')) {
             if ($question->image_path) {
-                $this->imageService->delete($question->image_path);
+                $this->deleteImageIfUnused($question->image_path);
             }
             $path = $this->imageService->save($request->file('question_image'), 'questions');
             $question->update(['image_path' => $path]);
@@ -95,13 +93,66 @@ class QuestionController extends Controller
 
         foreach ($request->input('options') ?? [] as $index => $optionData) {
             if ($request->hasFile("options.{$index}.image")) {
+                $option = $question->options()->where('label', $optionData['label'])->first();
+                if ($option?->image_path) {
+                    $this->deleteImageIfUnused($option->image_path);
+                }
                 $path = $this->imageService->save($request->file("options.{$index}.image"), 'questions/options');
-                $label = $optionData['label'];
-                $question->options()->where('label', $label)->update(['image_path' => $path]);
+                $option?->update(['image_path' => $path]);
             }
         }
 
         return response()->json(new QuestionResource($question->load('category', 'options')));
+    }
+
+    /**
+     * Update options in place (matched by label) so their IDs stay stable. Candidate answers
+     * reference option IDs, so deleting and recreating options would orphan existing answers.
+     */
+    private function syncOptions(Question $question, array $options): void
+    {
+        $existing = $question->options()->get()->keyBy('label');
+        $keptLabels = [];
+
+        foreach ($options as $optionData) {
+            $label = $optionData['label'];
+            $keptLabels[] = $label;
+
+            $attributes = [
+                'text' => $optionData['text'],
+                'is_correct' => (bool) $optionData['is_correct'],
+            ];
+
+            if (array_key_exists('image_path', $optionData)) {
+                $attributes['image_path'] = $optionData['image_path'];
+            }
+
+            if ($option = $existing->get($label)) {
+                $option->update($attributes);
+            } else {
+                $question->options()->create(['label' => $label] + $attributes);
+            }
+        }
+
+        $question->options()->whereNotIn('label', $keptLabels)->delete();
+    }
+
+    /**
+     * Issued tests snapshot image paths, so only delete a file no snapshot still points at.
+     */
+    private function deleteImageIfUnused(string $path): void
+    {
+        // Stored filenames are UUIDs, so the basename alone uniquely identifies the file
+        // (and sidesteps JSON slash-escaping inside options_snapshot).
+        $filename = basename($path);
+
+        $referenced = TestQuestion::where('question_image_path', $path)
+            ->orWhere('options_snapshot', 'like', '%'.$filename.'%')
+            ->exists();
+
+        if (! $referenced) {
+            $this->imageService->delete($path);
+        }
     }
 
     public function toggleStatus(Question $question): JsonResponse
@@ -117,6 +168,9 @@ class QuestionController extends Controller
             'image' => ['required', 'image', 'mimes:jpg,jpeg,png', 'max:5120'],
         ]);
 
+        if ($question->image_path) {
+            $this->deleteImageIfUnused($question->image_path);
+        }
         $path = $this->imageService->save($request->file('image'), 'questions');
         $question->update(['image_path' => $path]);
 
@@ -126,7 +180,7 @@ class QuestionController extends Controller
     public function destroyImage(Question $question): JsonResponse
     {
         if ($question->image_path) {
-            $this->imageService->delete($question->image_path);
+            $this->deleteImageIfUnused($question->image_path);
             $question->update(['image_path' => null]);
         }
 
@@ -143,6 +197,9 @@ class QuestionController extends Controller
             'image' => ['required', 'image', 'mimes:jpg,jpeg,png', 'max:5120'],
         ]);
 
+        if ($option->image_path) {
+            $this->deleteImageIfUnused($option->image_path);
+        }
         $path = $this->imageService->save($request->file('image'), 'questions/options');
         $option->update(['image_path' => $path]);
 
@@ -156,7 +213,7 @@ class QuestionController extends Controller
         }
 
         if ($option->image_path) {
-            $this->imageService->delete($option->image_path);
+            $this->deleteImageIfUnused($option->image_path);
             $option->update(['image_path' => null]);
         }
 

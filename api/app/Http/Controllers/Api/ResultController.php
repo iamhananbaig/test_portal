@@ -40,12 +40,14 @@ class ResultController extends Controller
     {
         $test->load([
             'result',
-            'test_questions' => fn ($q) => $q->orderBy('display_order'),
-            'candidateAnswers' => fn ($q) => $q->with('selectedOption'),
+            'test_questions' => fn ($q) => $q->with('category')->orderBy('display_order'),
+            'candidateAnswers',
         ]);
 
-        $questions = $test->test_questions->map(function ($tq) use ($test) {
-            $answer = $test->candidateAnswers->firstWhere('question_id', $tq->question_id);
+        $answersByQuestion = $test->candidateAnswers->keyBy('question_id');
+
+        $questions = $test->test_questions->map(function ($tq) use ($answersByQuestion) {
+            $answer = $answersByQuestion->get($tq->question_id);
             $options = collect($tq->options_snapshot ?? []);
 
             return [
@@ -54,7 +56,7 @@ class ResultController extends Controller
                 'image_path' => $tq->question_image_path,
                 'type' => $tq->question_type,
                 'marks' => (float) $tq->question_marks,
-                'category' => $tq->category->name,
+                'category' => $tq->category?->name ?? 'Unknown',
                 'display_order' => $tq->display_order,
                 'options' => $options->map(fn ($opt) => [
                     'id' => $opt['id'],
@@ -71,13 +73,13 @@ class ResultController extends Controller
         });
 
         $categoryBreakdown = $test->test_questions
-            ->groupBy(fn ($tq) => $tq->category->name)
-            ->map(function ($questions, $categoryName) use ($test) {
+            ->groupBy(fn ($tq) => $tq->category?->name ?? 'Unknown')
+            ->map(function ($questions, $categoryName) use ($answersByQuestion) {
                 $totalMarks = $questions->sum(fn ($tq) => (float) $tq->question_marks);
                 $obtainedMarks = 0;
 
                 foreach ($questions as $tq) {
-                    $answer = $test->candidateAnswers->firstWhere('question_id', $tq->question_id);
+                    $answer = $answersByQuestion->get($tq->question_id);
                     if ($answer?->awarded_marks !== null) {
                         $obtainedMarks += (float) $answer->awarded_marks;
                     }
@@ -130,7 +132,6 @@ class ResultController extends Controller
                 'pending_review' => DB::table('tests')->where('status', 'pending_review')->count(),
                 'completed' => DB::table('tests')->where('status', 'completed')->count(),
                 'expired' => DB::table('tests')->where('status', 'expired')->count(),
-                'submitted' => DB::table('tests')->where('status', 'submitted')->count(),
             ],
             'total_tests' => DB::table('tests')->count(),
             'pending_marking' => DB::table('tests')->where('status', 'pending_review')->count(),

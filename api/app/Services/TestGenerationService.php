@@ -9,7 +9,6 @@ use App\Models\Test;
 use App\Models\TestProfile;
 use App\Models\TestQuestion;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 
 class TestGenerationService
 {
@@ -132,12 +131,27 @@ class TestGenerationService
     {
         $maxAttempts = 10;
         for ($attempt = 0; $attempt < $maxAttempts; $attempt++) {
-            $id = strtoupper(Str::random(4).'-'.Str::random(4));
+            $id = $this->randomChunk(4).'-'.$this->randomChunk(4);
             if (! Test::where('test_id', $id)->exists()) {
                 return $id;
             }
         }
 
         throw new \RuntimeException('Failed to generate a unique test ID after '.$maxAttempts.' attempts.');
+    }
+
+    /**
+     * Candidates type the ID by hand, so exclude look-alike characters (0/O, 1/I/L).
+     */
+    private function randomChunk(int $length): string
+    {
+        $alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+        $chunk = '';
+
+        for ($i = 0; $i < $length; $i++) {
+            $chunk .= $alphabet[random_int(0, strlen($alphabet) - 1)];
+        }
+
+        return $chunk;
     }
 }

@@ -17,8 +17,10 @@ class ImageService
 
     public function delete(string $path): bool
     {
-        if (Storage::exists($path)) {
-            return Storage::delete($path);
+        $disk = Storage::disk('public');
+
+        if ($disk->exists($path)) {
+            return $disk->delete($path);
         }
 
         return false;

@@ -4,19 +4,18 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\CandidateAnswer;
-use App\Models\QuestionOption;
-use App\Models\Result;
 use App\Models\Test;
 use App\Models\TestQuestion;
 use App\Services\ImageService;
+use App\Services\TestSubmissionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 
 class CandidateController extends Controller
 {
     public function __construct(
         private ImageService $imageService,
+        private TestSubmissionService $submissionService,
     ) {}
 
     public function validateTest(Request $request): JsonResponse
@@ -41,7 +40,7 @@ class CandidateController extends Controller
             return response()->json(['message' => 'This test has expired.', 'status' => 'expired'], 410);
         }
 
-        if (in_array($test->status, ['submitted', 'auto_submitted', 'completed'])) {
+        if (in_array($test->status, ['pending_review', 'completed'])) {
             return response()->json(['message' => 'This test has already been completed.', 'status' => 'completed'], 409);
         }
 
@@ -107,7 +106,7 @@ class CandidateController extends Controller
             return response()->json(['message' => 'Test is not in progress.'], 422);
         }
 
-        if (now()->greaterThan($test->expires_at)) {
+        if ($this->submissionService->isPastGrace($test)) {
             $this->autoSubmit($test);
 
             return response()->json(['message' => 'Time has expired. Test auto-submitted.', 'auto_submitted' => true], 408);
@@ -163,46 +162,59 @@ class CandidateController extends Controller
             return response()->json(['message' => 'Test is not in progress.'], 422);
         }
 
-        if (now()->greaterThan($test->expires_at)) {
+        if ($this->submissionService->isPastGrace($test)) {
             $this->autoSubmit($test);
 
             return response()->json(['message' => 'Time has expired. Test auto-submitted.', 'auto_submitted' => true], 408);
         }
 
         $validated = $request->validate([
-            'question_id' => ['required', 'exists:questions,id'],
-            'selected_option_id' => ['nullable', 'exists:question_options,id'],
+            'question_id' => ['required', 'integer'],
+            'selected_option_id' => ['nullable', 'integer'],
             'descriptive_answer' => ['nullable', 'string'],
             'answer_image' => ['nullable', 'image', 'mimes:jpg,jpeg,png', 'max:5120'],
+            'remove_answer_image' => ['sometimes', 'boolean'],
             'time_spent_seconds' => ['nullable', 'integer', 'min:0'],
         ]);
 
-        $questionBelongsToTest = TestQuestion::where('test_id', $test->id)
+        $testQuestion = TestQuestion::where('test_id', $test->id)
             ->where('question_id', $validated['question_id'])
-            ->exists();
+            ->first();
 
-        if (! $questionBelongsToTest) {
+        if (! $testQuestion) {
             return response()->json(['message' => 'Question does not belong to this test.'], 422);
         }
 
+        // Validate against the snapshot taken at generation time, not the live options table,
+        // so later edits to the question bank cannot break an issued test.
         if (! empty($validated['selected_option_id'])) {
-            $optionBelongsToQuestion = QuestionOption::where('id', $validated['selected_option_id'])
-                ->where('question_id', $validated['question_id'])
-                ->exists();
+            $optionInSnapshot = collect($testQuestion->options_snapshot ?? [])
+                ->contains(fn ($opt) => (int) $opt['id'] === (int) $validated['selected_option_id']);
 
-            if (! $optionBelongsToQuestion) {
+            if (! $optionInSnapshot) {
                 return response()->json(['message' => 'Option does not belong to this question.'], 422);
             }
         }
 
+        $existing = CandidateAnswer::where('test_id', $test->id)
+            ->where('question_id', $validated['question_id'])
+            ->first();
+
         $updateData = [
             'selected_option_id' => $validated['selected_option_id'] ?? null,
             'descriptive_answer' => $validated['descriptive_answer'] ?? null,
-            'time_spent_seconds' => $validated['time_spent_seconds'] ?? 0,
         ];
+
+        if (isset($validated['time_spent_seconds'])) {
+            $updateData['time_spent_seconds'] = $validated['time_spent_seconds'];
+        }
+
+        $previousImage = $existing?->answer_image_path;
 
         if ($request->hasFile('answer_image')) {
             $updateData['answer_image_path'] = $this->imageService->save($request->file('answer_image'), 'answers');
+        } elseif ($request->boolean('remove_answer_image')) {
+            $updateData['answer_image_path'] = null;
         }
 
         CandidateAnswer::updateOrCreate(
@@ -210,10 +222,16 @@ class CandidateController extends Controller
             $updateData
         );
 
+        if (array_key_exists('answer_image_path', $updateData) && $previousImage && $previousImage !== $updateData['answer_image_path']) {
+            $this->imageService->delete($previousImage);
+        }
+
         return response()->json([
             'message' => 'Answer saved.',
             'saved' => true,
-            'answer_image_path' => $updateData['answer_image_path'] ?? null,
+            'answer_image_path' => array_key_exists('answer_image_path', $updateData)
+                ? $updateData['answer_image_path']
+                : $previousImage,
         ]);
     }
 
@@ -223,14 +241,14 @@ class CandidateController extends Controller
             return response()->json(['message' => 'Test is not in progress.'], 422);
         }
 
-        if (now()->greaterThan($test->expires_at)) {
+        if ($this->submissionService->isPastGrace($test)) {
             $this->autoSubmit($test);
 
             return response()->json(['message' => 'Time has expired. Test auto-submitted.', 'auto_submitted' => true], 408);
         }
 
         $validated = $request->validate([
-            'question_id' => ['required', 'exists:questions,id'],
+            'question_id' => ['required', 'integer'],
         ]);
 
         $questionBelongsToTest = TestQuestion::where('test_id', $test->id)
@@ -266,26 +284,23 @@ class CandidateController extends Controller
             return response()->json(['message' => 'Test is not in progress.'], 422);
         }
 
-        DB::transaction(function () use ($test) {
-            $test = Test::lockForUpdate()->find($test->id);
+        $method = $this->submissionService->isPastDeadline($test) ? 'auto' : 'manual';
+        $test = $this->submissionService->submit($test, $method);
 
-            if (! in_array($test->status, ['in_progress'])) {
-                return;
-            }
-
-            $this->submitTest($test, 'manual');
-        });
-
-        return response()->json(['message' => 'Test submitted successfully.', 'submitted' => true]);
+        return response()->json([
+            'message' => 'Test submitted successfully.',
+            'submitted' => true,
+            'status' => $test->status,
+        ]);
     }
 
     public function status(Test $test): JsonResponse
     {
-        if ($test->status === 'in_progress' && now()->greaterThan($test->expires_at)) {
-            $this->autoSubmit($test);
+        if ($test->status === 'in_progress' && $this->submissionService->isPastGrace($test)) {
+            $test = $this->autoSubmit($test);
 
             return response()->json([
-                'status' => 'completed',
+                'status' => $test->status,
                 'auto_submitted' => true,
             ]);
         }
@@ -325,79 +340,8 @@ class CandidateController extends Controller
         ]);
     }
 
-    private function autoSubmit(Test $test): void
+    private function autoSubmit(Test $test): Test
     {
-        $this->submitTest($test, 'auto');
-    }
-
-    private function submitTest(Test $test, string $method): void
-    {
-        $now = now();
-
-        DB::transaction(function () use ($test, $now, $method) {
-            $test = Test::lockForUpdate()->find($test->id);
-
-            if ($test->status !== 'in_progress') {
-                return;
-            }
-
-            $answers = CandidateAnswer::where('test_id', $test->id)
-                ->whereNotNull('selected_option_id')
-                ->get();
-
-            $testQuestions = TestQuestion::where('test_id', $test->id)
-                ->get()
-                ->keyBy('question_id');
-
-            $correctOptionIds = [];
-            foreach ($testQuestions as $tq) {
-                $options = $tq->options_snapshot ?? [];
-                foreach ($options as $opt) {
-                    if (! empty($opt['is_correct'])) {
-                        $correctOptionIds[$tq->question_id] = $opt['id'];
-                    }
-                }
-            }
-
-            $mcqMarks = 0;
-            foreach ($answers as $answer) {
-                $tq = $testQuestions->get($answer->question_id);
-                $isCorrect = ($correctOptionIds[$answer->question_id] ?? null) === $answer->selected_option_id;
-                $marks = $isCorrect ? ($tq->question_marks ?? 1) : 0;
-                $answer->update(['awarded_marks' => $marks]);
-                $mcqMarks += $marks;
-            }
-
-            $mcqMarks = round($mcqMarks, 2);
-
-            $hasDescriptive = TestQuestion::where('test_id', $test->id)
-                ->where('question_type', 'descriptive')
-                ->exists();
-
-            $status = $hasDescriptive ? 'pending_review' : 'completed';
-
-            $test->update([
-                'status' => $status,
-                'submitted_at' => $now,
-                'ends_at' => $now,
-                'submission_method' => $method,
-            ]);
-
-            $existingResult = Result::where('test_id', $test->id)->first();
-            if ($existingResult) {
-                $existingResult->update([
-                    'mcq_marks' => $mcqMarks,
-                    'total_obtained' => $mcqMarks + (float) $existingResult->descriptive_marks,
-                ]);
-            } else {
-                Result::create([
-                    'test_id' => $test->id,
-                    'mcq_marks' => $mcqMarks,
-                    'descriptive_marks' => 0,
-                    'total_obtained' => $mcqMarks,
-                    'is_finalized' => ! $hasDescriptive,
-                ]);
-            }
-        });
+        return $this->submissionService->submit($test, 'auto');
     }
 }

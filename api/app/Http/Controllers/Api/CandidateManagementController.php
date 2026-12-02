@@ -74,7 +74,7 @@ class CandidateManagementController extends Controller
                 'email' => $candidate->email,
                 'phone' => $candidate->phone,
                 'cv_path' => $candidate->cv_path,
-                'excel_score' => $candidate->excel_score ? (float) $candidate->excel_score : null,
+                'excel_score' => $candidate->excel_score !== null ? (float) $candidate->excel_score : null,
                 'excel_remarks' => $candidate->excel_remarks,
                 'tests' => $tests,
                 'total_tests' => $candidate->tests->count(),
@@ -96,12 +96,13 @@ class CandidateManagementController extends Controller
     public function updateExcelScore(UpdateExcelScoreRequest $request, Candidate $candidate): JsonResponse
     {
         $candidate->update($request->only('excel_score', 'excel_remarks'));
+        $candidate->refresh();
 
         return response()->json([
             'message' => 'Excel score updated.',
             'data' => [
-                'excel_score' => $candidate->fresh()->excel_score ? (float) $candidate->fresh()->excel_score : null,
-                'excel_remarks' => $candidate->fresh()->excel_remarks,
+                'excel_score' => $candidate->excel_score !== null ? (float) $candidate->excel_score : null,
+                'excel_remarks' => $candidate->excel_remarks,
             ],
         ]);
     }
