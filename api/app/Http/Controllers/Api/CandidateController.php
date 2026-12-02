@@ -5,11 +5,14 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\CandidateAnswer;
 use App\Models\Test;
+use App\Models\TestEvent;
 use App\Models\TestQuestion;
 use App\Services\ImageService;
 use App\Services\TestSubmissionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Validation\Rule;
 
 class CandidateController extends Controller
 {
@@ -276,6 +279,46 @@ class CandidateController extends Controller
         }
 
         return response()->json(['is_flagged' => $flagged]);
+    }
+
+    /**
+     * Integrity events from the candidate's browser (tab switches, copy/paste, page reloads), sent in
+     * small batches. Accepted while the test is running and during the post-deadline grace period.
+     */
+    public function events(Request $request, Test $test): JsonResponse
+    {
+        if ($test->status !== 'in_progress' || $this->submissionService->isPastGrace($test)) {
+            return response()->json(['recorded' => 0]);
+        }
+
+        $validated = $request->validate([
+            'events' => ['required', 'array', 'min:1', 'max:50'],
+            'events.*.type' => ['required', Rule::in(TestEvent::TYPES)],
+            'events.*.occurred_at' => ['required', 'date'],
+            'events.*.duration_seconds' => ['nullable', 'integer', 'min:0', 'max:86400'],
+            'events.*.question_number' => ['nullable', 'integer', 'min:1', 'max:1000'],
+        ]);
+
+        $start = $test->started_at;
+        $now = now();
+        $rows = collect($validated['events'])->map(fn ($e) => [
+            'test_id' => $test->id,
+            'type' => $e['type'],
+            'question_number' => $e['question_number'] ?? null,
+            'duration_seconds' => $e['duration_seconds'] ?? null,
+            // Never trust the client clock beyond the test window.
+            'occurred_at' => $this->withinWindow(Carbon::parse($e['occurred_at']), $start ?? $now, $now),
+            'created_at' => $now,
+        ]);
+
+        TestEvent::insert($rows->all());
+
+        return response()->json(['recorded' => $rows->count()]);
+    }
+
+    private function withinWindow(Carbon $at, Carbon $from, Carbon $to): Carbon
+    {
+        return $at->lessThan($from) ? $from->copy() : ($at->greaterThan($to) ? $to->copy() : $at);
     }
 
     public function submit(Test $test): JsonResponse

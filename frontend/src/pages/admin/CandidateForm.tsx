@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
-import { Controller, useForm } from 'react-hook-form'
+import { Controller, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -15,26 +15,33 @@ import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { fieldErrors } from '@/lib/errors'
 import { toast } from '@/lib/toast'
+import { EMPLOYMENT_STATUSES, LEAVING_REASONS, type Person } from '@/lib/types'
 import { formatCnic } from '@/lib/utils'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { Card as SectionCard, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { usePeopleMeta } from '@/hooks/use-people-meta'
 import api from '@/services/api'
 
 const candidateSchema = z.object({
-  name: z.string().trim().min(1, 'Enter the candidate’s name'),
-  cnic: z.string().regex(/^\d{5}-\d{7}-\d$/, 'CNIC must be 13 digits: 35202-1234567-1'),
+  name: z.string().trim().min(1, 'Enter the person’s name'),
+  // Optional: hiring tests usually happen before a CNIC is collected.
+  cnic: z.string().regex(/^\d{5}-\d{7}-\d$/, 'CNIC must be 13 digits: 35202-1234567-1').or(z.literal('')),
   email: z.string().email('Enter a valid email').or(z.literal('')),
   phone: z.string().max(20, 'Up to 20 characters'),
+  employment_status: z.enum(['candidate', 'probation', 'confirmed', 'left']),
+  left_on: z.string(),
+  leaving_reason: z.string(),
+  leaving_remarks: z.string().max(500),
+  employee_id: z.string().max(50, 'Up to 50 characters'),
+  employee_id_reason: z.string().max(255),
+  department: z.string().max(255),
+  designation: z.string().max(255),
+  hired_on: z.string(),
+  confirmed_on: z.string(),
 })
 
 type CandidateFormData = z.infer<typeof candidateSchema>
 
-interface CandidateRecord {
-  id: number
-  name: string
-  cnic: string
-  email: string | null
-  phone: string | null
-  cv_path: string | null
-}
 
 const MAX_CV_BYTES = 5 * 1024 * 1024
 
@@ -49,7 +56,7 @@ export default function CandidateForm() {
   const candidate = useQuery({
     queryKey: ['candidate', id],
     enabled: isEdit,
-    queryFn: async () => (await api.get<{ data: CandidateRecord }>(`/candidates/${id}`)).data.data,
+    queryFn: async () => (await api.get<{ data: Person }>(`/candidates/${id}`)).data.data,
   })
 
   const {
@@ -61,20 +68,49 @@ export default function CandidateForm() {
     formState: { errors },
   } = useForm<CandidateFormData>({
     resolver: zodResolver(candidateSchema),
-    defaultValues: { name: '', cnic: '', email: '', phone: '' },
+    defaultValues: {
+      name: '', cnic: '', email: '', phone: '', employment_status: 'candidate', employee_id: '', employee_id_reason: '',
+      department: '', designation: '', hired_on: '', confirmed_on: '', left_on: '', leaving_reason: 'resigned', leaving_remarks: '',
+    },
   })
+  const meta = usePeopleMeta()
+  const status = useWatch({ control, name: 'employment_status' })
+  const employeeId = useWatch({ control, name: 'employee_id' })
 
   useEffect(() => {
     const c = candidate.data
-    if (c) reset({ name: c.name, cnic: c.cnic, email: c.email ?? '', phone: c.phone ?? '' })
+    if (c)
+      reset({
+        name: c.name, cnic: c.cnic ?? '', email: c.email ?? '', phone: c.phone ?? '', employment_status: c.employment_status,
+        employee_id: c.employee_id ?? '', employee_id_reason: '', department: c.department ?? '', designation: c.designation ?? '',
+        hired_on: c.hired_on ?? '', confirmed_on: c.confirmed_on ?? '', left_on: c.left_on ?? '',
+        leaving_reason: c.leaving_reason ?? 'resigned', leaving_remarks: c.leaving_remarks ?? '',
+      })
   }, [candidate.data, reset])
+
+  const employeeIdChanged = isEdit && (candidate.data?.employee_id ?? '') !== employeeId.trim()
 
   const save = useMutation({
     mutationFn: async (data: CandidateFormData) => {
-      const payload = { name: data.name, cnic: data.cnic, email: data.email || null, phone: data.phone || null }
+      const payload = {
+        name: data.name,
+        cnic: data.cnic || null,
+        email: data.email || null,
+        phone: data.phone || null,
+        employment_status: data.employment_status,
+        employee_id: data.employee_id.trim() || null,
+        employee_id_reason: data.employee_id_reason.trim() || null,
+        department: data.department.trim() || null,
+        designation: data.designation.trim() || null,
+        hired_on: data.employment_status === 'candidate' ? null : data.hired_on || null,
+        confirmed_on: data.employment_status === 'confirmed' || data.employment_status === 'left' ? data.confirmed_on || null : null,
+        left_on: data.employment_status === 'left' ? data.left_on || null : null,
+        leaving_reason: data.employment_status === 'left' ? data.leaving_reason : null,
+        leaving_remarks: data.employment_status === 'left' ? data.leaving_remarks.trim() || null : null,
+      }
       const response = isEdit
-        ? await api.put<{ data: CandidateRecord }>(`/candidates/${id}`, payload)
-        : await api.post<{ data: CandidateRecord }>('/candidates', payload)
+        ? await api.put<{ data: Person }>(`/candidates/${id}`, payload)
+        : await api.post<{ data: Person }>('/candidates', payload)
       const savedId = response.data.data.id
       if (cvFile) {
         const formData = new FormData()
@@ -105,7 +141,8 @@ export default function CandidateForm() {
   return (
     <>
       <PageHeader
-        title={isEdit ? `Edit ${candidate.data?.name ?? 'candidate'}` : 'Add candidate'}
+        title={isEdit ? `Edit ${candidate.data?.name ?? 'person'}` : 'Add person'}
+        description={isEdit ? undefined : 'A job candidate, or an existing employee taking appraisal tests. Only the name is required.'}
         back={isEdit ? { to: `/admin/candidates/${id}`, label: candidate.data?.name ?? 'Candidate' } : { to: '/admin/candidates', label: 'Candidates' }}
       />
       <ErrorAlert error={candidate.error ?? (hasServerFieldErrors ? null : save.error)} />
@@ -120,7 +157,7 @@ export default function CandidateForm() {
                 {errors.name && <FieldError>{errors.name.message}</FieldError>}
               </Field>
               <Field data-invalid={Boolean(errors.cnic)}>
-                <FieldLabel htmlFor="cnic">CNIC</FieldLabel>
+                <FieldLabel htmlFor="cnic">CNIC (optional)</FieldLabel>
                 <Controller
                   control={control}
                   name="cnic"
@@ -137,7 +174,7 @@ export default function CandidateForm() {
                     />
                   )}
                 />
-                {errors.cnic ? <FieldError>{errors.cnic.message}</FieldError> : <FieldDescription>Dashes are added for you.</FieldDescription>}
+                {errors.cnic ? <FieldError>{errors.cnic.message}</FieldError> : <FieldDescription>Often collected only on joining. Dashes are added for you.</FieldDescription>}
               </Field>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field data-invalid={Boolean(errors.email)}>
@@ -191,12 +228,104 @@ export default function CandidateForm() {
           </CardContent>
         </Card>
 
+        <SectionCard>
+          <CardHeader>
+            <CardTitle>Employment</CardTitle>
+            <CardDescription>Leave as Candidate for hiring tests. Appraisal reports include people once they have an employee ID.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <FieldGroup>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="employment_status">Status</FieldLabel>
+                  <NativeSelect id="employment_status" className="w-full" {...register('employment_status')}>
+                    {EMPLOYMENT_STATUSES.map((s) => (
+                      <NativeSelectOption key={s.value} value={s.value}>
+                        {s.label}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </Field>
+                <Field data-invalid={Boolean(errors.employee_id)}>
+                  <FieldLabel htmlFor="employee_id">Employee ID (optional)</FieldLabel>
+                  <Input id="employee_id" className="font-mono" placeholder="e.g. EMP-1042" aria-invalid={Boolean(errors.employee_id)} {...register('employee_id')} />
+                  {errors.employee_id && <FieldError>{errors.employee_id.message}</FieldError>}
+                </Field>
+              </div>
+              {employeeIdChanged && (
+                <Field>
+                  <FieldLabel htmlFor="employee_id_reason">Reason for changing the employee ID</FieldLabel>
+                  <Input id="employee_id_reason" placeholder="e.g. Permanent ID after probation" {...register('employee_id_reason')} />
+                  <FieldDescription>
+                    Kept in the ID history{candidate.data?.employee_id ? ` — the old ID ${candidate.data.employee_id} still finds this person` : ''}.
+                  </FieldDescription>
+                </Field>
+              )}
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="department">Department (optional)</FieldLabel>
+                  <Input id="department" list="department-options" placeholder="e.g. Finance" {...register('department')} />
+                  <datalist id="department-options">
+                    {meta.data?.departments.map((d) => <option key={d} value={d} />)}
+                  </datalist>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="designation">Designation (optional)</FieldLabel>
+                  <Input id="designation" list="designation-options" placeholder="e.g. Audit Associate" {...register('designation')} />
+                  <datalist id="designation-options">
+                    {meta.data?.designations.map((d) => <option key={d} value={d} />)}
+                  </datalist>
+                </Field>
+              </div>
+              {status === 'candidate' && employeeId.trim() !== '' && (
+                <p className="text-xs text-muted-foreground">Saving with an employee ID marks them as hired (on probation, joined today unless you set a date).</p>
+              )}
+              {status === 'left' && (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field>
+                    <FieldLabel htmlFor="left_on">Last working day</FieldLabel>
+                    <Input id="left_on" type="date" required {...register('left_on')} />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="leaving_reason">Reason for leaving</FieldLabel>
+                    <NativeSelect id="leaving_reason" className="w-full" {...register('leaving_reason')}>
+                      {LEAVING_REASONS.map((r) => (
+                        <NativeSelectOption key={r.value} value={r.value}>
+                          {r.label}
+                        </NativeSelectOption>
+                      ))}
+                    </NativeSelect>
+                  </Field>
+                  <Field className="sm:col-span-2">
+                    <FieldLabel htmlFor="leaving_remarks">Remarks (optional)</FieldLabel>
+                    <Input id="leaving_remarks" {...register('leaving_remarks')} />
+                  </Field>
+                </div>
+              )}
+              {status !== 'candidate' && (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field>
+                    <FieldLabel htmlFor="hired_on">Joined on</FieldLabel>
+                    <Input id="hired_on" type="date" {...register('hired_on')} />
+                  </Field>
+                  {status === 'confirmed' && (
+                    <Field>
+                      <FieldLabel htmlFor="confirmed_on">Confirmed on</FieldLabel>
+                      <Input id="confirmed_on" type="date" {...register('confirmed_on')} />
+                    </Field>
+                  )}
+                </div>
+              )}
+            </FieldGroup>
+          </CardContent>
+        </SectionCard>
+
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={() => navigate(isEdit ? `/admin/candidates/${id}` : '/admin/candidates')}>
             Cancel
           </Button>
           <Button type="submit" disabled={save.isPending}>
-            {save.isPending && <Spinner />} {isEdit ? 'Save changes' : 'Add candidate'}
+            {save.isPending && <Spinner />} {isEdit ? 'Save changes' : 'Add person'}
           </Button>
         </div>
       </form>

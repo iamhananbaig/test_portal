@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query"
 import {
   ArrowLeftIcon,
   ChartBarIcon,
+  ChartLineUpIcon,
   ClipboardTextIcon,
   FileTextIcon,
   FolderIcon,
@@ -15,6 +16,7 @@ import {
   SignOutIcon,
   SunIcon,
   UploadSimpleIcon,
+  UserListIcon,
   UsersIcon,
 } from "@phosphor-icons/react"
 
@@ -62,6 +64,7 @@ const navigation: NavGroup[] = [
       { to: "/admin/tests", label: "Tests", icon: FileTextIcon },
       { to: "/admin/marking", label: "Marking", icon: PencilLineIcon, badge: "pendingMarking" },
       { to: "/admin/results", label: "Results", icon: ChartBarIcon },
+      { to: "/admin/reports", label: "Reports", icon: ChartLineUpIcon },
     ],
   },
   {
@@ -75,7 +78,10 @@ const navigation: NavGroup[] = [
   },
   {
     label: "People",
-    items: [{ to: "/admin/candidates", label: "Candidates", icon: UsersIcon }],
+    items: [
+      { to: "/admin/candidates", label: "People", icon: UsersIcon },
+      { to: "/admin/candidates/bulk-update", label: "Bulk update", icon: UserListIcon },
+    ],
   },
 ]
 
@@ -140,8 +146,10 @@ function AppSidebar() {
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader>
-        <div className="flex items-center gap-2 px-2 py-1.5">
-          <div className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
+        {/* Open: logo's left edge lines up with the menu icons (as in ifrs16). Collapsed: menu buttons
+            become 32px boxes at the sidebar padding, so the logo becomes the same box to stay centred. */}
+        <div className="flex items-center gap-2 px-2 py-1.5 group-data-[collapsible=icon]:px-0">
+          <div className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground group-data-[collapsible=icon]:size-8">
             <ClipboardTextIcon className="size-4" weight="bold" />
           </div>
           <div className="flex flex-col leading-tight group-data-[collapsible=icon]:hidden">

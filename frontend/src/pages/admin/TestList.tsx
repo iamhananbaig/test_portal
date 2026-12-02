@@ -6,6 +6,7 @@ import { MagnifyingGlassIcon, PlusIcon } from '@phosphor-icons/react'
 import { PageHeader } from '@/components/app/app-layout'
 import { CopyButton } from '@/components/app/copy-button'
 import { DataTable } from '@/components/app/data-table'
+import { LeftTestBadge } from '@/components/app/left-test-badge'
 import { TestIdLink } from '@/components/app/test-id-link'
 import { columnHelper } from '@/components/app/data-table-columns'
 import { ErrorAlert, Loading, StatusBadge } from '@/components/app/shared'
@@ -28,6 +29,7 @@ interface Test {
   status: string
   created_at: string
   expires_at: string | null
+  left_test_count?: number
 }
 
 interface Page<T> {
@@ -61,6 +63,7 @@ const columns = helper.columns([
     cell: (info) => (
       <span className="inline-flex items-center gap-1">
         <TestIdLink id={info.row.original.id} testId={info.getValue()} />
+        <LeftTestBadge count={info.row.original.left_test_count} />
         <CopyButton value={info.getValue()} label="Copy test ID" />
       </span>
     ),

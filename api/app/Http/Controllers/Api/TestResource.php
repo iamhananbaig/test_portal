@@ -24,6 +24,7 @@ class TestResource extends JsonResource
             'ends_at' => $this->ends_at,
             'submitted_at' => $this->submitted_at,
             'submission_method' => $this->submission_method,
+            'left_test_count' => $this->whenCounted('leftTestEvents'),
             'candidate' => new CandidateResource($this->whenLoaded('candidate')),
             'questions' => TestQuestionResource::collection($this->whenLoaded('test_questions')),
         ];

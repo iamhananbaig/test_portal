@@ -64,7 +64,7 @@ export default function TestCreate() {
   // A chosen candidate supplies name and CNIC; otherwise the typed values are used.
   const chosen = picked ?? (pickCleared ? null : (linked.data ?? null))
   const nameValue = chosen ? chosen.name : candidateName
-  const cnicValue = chosen ? chosen.cnic : candidateCnic
+  const cnicValue = (chosen ? chosen.cnic : candidateCnic) ?? ''
 
   const profile = profiles.data?.find((p) => String(p.id) === profileId)
   const profileRows: CategoryRow[] = profile
@@ -77,7 +77,7 @@ export default function TestCreate() {
     mutationFn: async () => {
       const candidate = {
         candidate_name: nameValue.trim(),
-        candidate_cnic: cnicValue.trim(),
+        candidate_cnic: cnicValue.trim() || null,
         candidate_id: chosen?.id,
       }
       const payload = profile
@@ -108,7 +108,9 @@ export default function TestCreate() {
   }
 
   const errors = fieldErrors(generate.error)
-  const missingCandidate = !nameValue.trim() || !cnicValue.trim()
+  // CNIC is optional: hiring tests often happen before it's collected.
+  const missingCandidate = !nameValue.trim()
+  const badCnic = cnicValue !== '' && !/^\d{5}-\d{7}-\d$/.test(cnicValue)
 
   return (
     <>
@@ -124,7 +126,7 @@ export default function TestCreate() {
         onSubmit={(e) => {
           e.preventDefault()
           setShowProblems(true)
-          if (!problems.length && !missingCandidate) generate.mutate()
+          if (!problems.length && !missingCandidate && !badCnic) generate.mutate()
         }}
       >
         <Card>
@@ -154,13 +156,14 @@ export default function TestCreate() {
                   <Input id="candidate_name" placeholder="e.g. Ahmed Ali" value={nameValue} readOnly={Boolean(chosen)} onChange={(e) => setCandidateName(e.target.value)} />
                   {errors.candidate_name && <FieldError>{errors.candidate_name[0]}</FieldError>}
                 </Field>
-                <Field data-invalid={Boolean(errors.candidate_cnic) || (showProblems && !cnicValue.trim())}>
-                  <FieldLabel htmlFor="candidate_cnic">CNIC</FieldLabel>
+                <Field data-invalid={Boolean(errors.candidate_cnic) || (showProblems && badCnic)}>
+                  <FieldLabel htmlFor="candidate_cnic">CNIC (optional)</FieldLabel>
                   <Input id="candidate_cnic" placeholder="35202-1234567-1" maxLength={15} value={cnicValue} readOnly={Boolean(chosen)} onChange={(e) => setCandidateCnic(formatCnic(e.target.value))} />
                   {errors.candidate_cnic && <FieldError>{errors.candidate_cnic[0]}</FieldError>}
                 </Field>
               </div>
-              {showProblems && missingCandidate && <FieldError>Enter the candidate's name and CNIC.</FieldError>}
+              {showProblems && missingCandidate && <FieldError>Enter the candidate's name.</FieldError>}
+              {showProblems && badCnic && <FieldError>CNIC must look like 35202-1234567-1, or leave it blank.</FieldError>}
             </FieldGroup>
           </CardContent>
         </Card>

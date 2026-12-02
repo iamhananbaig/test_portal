@@ -2,9 +2,14 @@ import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTable } from '@tanstack/react-table'
-import { DownloadSimpleIcon, PencilSimpleIcon, PlusIcon } from '@phosphor-icons/react'
+import { ArrowsLeftRightIcon, BriefcaseIcon, DotsThreeIcon, DownloadSimpleIcon, IdentificationCardIcon, LinkIcon, LinkBreakIcon, PencilSimpleIcon, PlusIcon, SealCheckIcon, SignOutIcon, ArrowCounterClockwiseIcon } from '@phosphor-icons/react'
 
 import { PageHeader } from '@/components/app/app-layout'
+import { ConfirmDialog } from '@/components/app/confirm-dialog'
+import { ChangeEmployeeIdDialog, EmploymentDialog, LeaveDialog } from '@/components/app/employment-dialogs'
+import { LinkTestsDialog } from '@/components/app/link-tests-dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { LEAVING_REASONS, type Person } from '@/lib/types'
 import { DataTable } from '@/components/app/data-table'
 import { TestIdLink } from '@/components/app/test-id-link'
 import { columnHelper, features } from '@/components/app/data-table-columns'
@@ -19,7 +24,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { errorMessage, fieldErrors } from '@/lib/errors'
 import { toast } from '@/lib/toast'
-import { formatDateTime, formatMarks, percent } from '@/lib/utils'
+import { formatDate, formatDateTime, formatMarks, percent } from '@/lib/utils'
 import api from '@/services/api'
 
 interface CandidateTestRow {
@@ -31,45 +36,71 @@ interface CandidateTestRow {
   created_at: string
 }
 
-interface CandidateData {
+interface IdChange {
   id: number
-  name: string
-  cnic: string
-  email: string | null
-  phone: string | null
-  cv_path: string | null
-  excel_score: number | null
-  excel_remarks: string | null
+  old_employee_id: string | null
+  new_employee_id: string | null
+  reason: string | null
+  changed_by: string | null
+  changed_at: string
+}
+
+interface CandidateData extends Person {
   tests: CandidateTestRow[]
   total_tests: number
+  employee_id_history: IdChange[]
 }
 
 const helper = columnHelper<CandidateTestRow>()
 
-const columns = helper.columns([
-  helper.accessor('test_id', {
-    header: 'Test ID',
-    meta: { mobile: 'title' },
-    cell: (info) => <TestIdLink id={info.row.original.id} testId={info.getValue()} />,
-  }),
-  helper.accessor('created_at', { header: 'Issued', cell: (info) => formatDateTime(info.getValue()) }),
-  helper.accessor('obtained_marks', {
-    header: 'Score',
-    cell: (info) => (
-      <Score obtained={info.getValue()} total={info.row.original.total_marks} provisional={info.row.original.status === 'pending_review'} />
-    ),
-  }),
-  helper.accessor('status', {
-    header: 'Status',
-    meta: { mobile: 'subtitle' },
-    cell: (info) => <StatusBadge status={info.getValue()} />,
-  }),
-])
+function makeColumns(onUnlink: (t: CandidateTestRow) => void) {
+  return helper.columns([
+    helper.accessor('test_id', {
+      header: 'Test ID',
+      meta: { mobile: 'title' },
+      cell: (info) => <TestIdLink id={info.row.original.id} testId={info.getValue()} />,
+    }),
+    helper.accessor('created_at', { header: 'Issued', cell: (info) => formatDateTime(info.getValue()) }),
+    helper.accessor('obtained_marks', {
+      header: 'Score',
+      cell: (info) => (
+        <Score obtained={info.getValue()} total={info.row.original.total_marks} provisional={info.row.original.status === 'pending_review'} />
+      ),
+    }),
+    helper.accessor('status', {
+      header: 'Status',
+      meta: { mobile: 'subtitle' },
+      cell: (info) => <StatusBadge status={info.getValue()} />,
+    }),
+    helper.display({
+      id: 'actions',
+      meta: { align: 'right', mobile: 'hide', className: 'w-10' },
+      cell: ({ row }) => (
+        <div onClick={(e) => e.stopPropagation()}>
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`Actions for ${row.original.test_id}`} />}>
+              <DotsThreeIcon weight="bold" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={() => onUnlink(row.original)}>
+                <LinkBreakIcon /> Unlink from this person
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      ),
+    }),
+  ])
+}
 
 export default function CandidateDetail() {
   const { id } = useParams()
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const [editingExcel, setEditingExcel] = useState(false)
+  const [employmentDialog, setEmploymentDialog] = useState<'hire' | 'confirm' | 'change-id' | 'leave' | null>(null)
+  const [linking, setLinking] = useState(false)
+  const [unlinking, setUnlinking] = useState<CandidateTestRow | null>(null)
 
   const query = useQuery({
     queryKey: ['candidate', id],
@@ -89,6 +120,17 @@ export default function CandidateDetail() {
     onError: (e) => toast.error(errorMessage(e)),
   })
 
+  const unlink = useMutation({
+    mutationFn: (t: CandidateTestRow) => api.delete(`/candidates/${id}/tests/${t.id}`),
+    onSuccess: (_, t) => {
+      queryClient.invalidateQueries({ queryKey: ['candidate', id] })
+      queryClient.invalidateQueries({ queryKey: ['report'] })
+      toast.success(`${t.test_id} unlinked`)
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+
+  const columns = useMemo(() => makeColumns(setUnlinking), [])
   const tests = useMemo(() => query.data?.tests ?? [], [query.data])
   const table = useTable({
     features,
@@ -109,10 +151,40 @@ export default function CandidateDetail() {
 
   return (
     <>
-      <PageHeader title={c.name} description={<span className="font-mono">{c.cnic}</span>} back={{ to: '/admin/candidates', label: 'Candidates' }}>
+      <PageHeader
+        title={
+          <>
+            {c.name} <StatusBadge status={c.employment_status} />
+          </>
+        }
+        description={
+          [c.employee_id, c.designation, c.department].filter(Boolean).join(' · ') || (c.employment_status === 'candidate' ? 'Job candidate' : 'No employee ID yet')
+        }
+        back={{ to: '/admin/candidates', label: 'People' }}
+      >
         <Button size="sm" variant="outline" nativeButton={false} render={<Link to={`/admin/candidates/${c.id}/edit`} />}>
           <PencilSimpleIcon /> Edit
         </Button>
+        {c.employment_status === 'candidate' && (
+          <Button size="sm" variant="outline" onClick={() => setEmploymentDialog('hire')}>
+            <BriefcaseIcon /> Mark as hired
+          </Button>
+        )}
+        {c.employment_status === 'probation' && (
+          <Button size="sm" variant="outline" onClick={() => setEmploymentDialog('confirm')}>
+            <SealCheckIcon /> Confirm employment
+          </Button>
+        )}
+        {(c.employment_status === 'probation' || c.employment_status === 'confirmed') && (
+          <Button size="sm" variant="ghost" onClick={() => setEmploymentDialog('leave')}>
+            <SignOutIcon /> Mark as left
+          </Button>
+        )}
+        {c.employment_status === 'left' && (
+          <Button size="sm" variant="outline" onClick={() => setEmploymentDialog('hire')}>
+            <ArrowCounterClockwiseIcon /> Rehire
+          </Button>
+        )}
         <Button size="sm" nativeButton={false} render={<Link to={`/admin/tests/new?candidate=${c.id}`} />}>
           <PlusIcon /> Create test
         </Button>
@@ -134,6 +206,7 @@ export default function CandidateDetail() {
             <Description
               className="sm:grid-cols-2 lg:grid-cols-3"
               items={[
+                { label: 'CNIC', value: c.cnic ? <span className="font-mono">{c.cnic}</span> : 'Not recorded' },
                 { label: 'Email', value: c.email ? <a href={`mailto:${c.email}`} className="hover:underline">{c.email}</a> : '—' },
                 { label: 'Phone', value: c.phone ? <a href={`tel:${c.phone}`} className="hover:underline">{c.phone}</a> : '—' },
                 {
@@ -173,15 +246,97 @@ export default function CandidateDetail() {
         </Card>
       </div>
 
-      <h2 className="mt-6 mb-2 text-sm font-semibold">Tests</h2>
+      <div className="mt-4 grid gap-4 lg:grid-cols-3">
+        <Card className="lg:col-span-2">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <IdentificationCardIcon className="size-4 text-muted-foreground" /> Employment
+            </CardTitle>
+            <CardAction>
+              <Button size="sm" variant="ghost" onClick={() => setEmploymentDialog('change-id')}>
+                <ArrowsLeftRightIcon /> Change employee ID
+              </Button>
+            </CardAction>
+          </CardHeader>
+          <CardContent>
+            <Description
+              className="sm:grid-cols-3"
+              items={[
+                { label: 'Status', value: <StatusBadge status={c.employment_status} /> },
+                { label: 'Employee ID', value: c.employee_id ? <span className="font-mono">{c.employee_id}</span> : 'Not assigned' },
+                { label: 'Department', value: c.department ?? '—' },
+                { label: 'Designation', value: c.designation ?? '—' },
+                { label: 'Joined', value: c.hired_on ? formatDate(c.hired_on) : '—' },
+                { label: 'Confirmed', value: c.confirmed_on ? formatDate(c.confirmed_on) : '—' },
+                ...(c.employment_status === 'left'
+                  ? [
+                      { label: 'Left on', value: c.left_on ? formatDate(c.left_on) : '—' },
+                      { label: 'Reason', value: LEAVING_REASONS.find((r) => r.value === c.leaving_reason)?.label ?? '—' },
+                      { label: 'Remarks', value: c.leaving_remarks ?? '—' },
+                    ]
+                  : []),
+              ]}
+            />
+            {!c.employee_id && c.employment_status !== 'candidate' && (
+              <p className="mt-3 text-xs text-amber-700 dark:text-amber-400">Appraisal reports only include people with an employee ID.</p>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Employee ID history</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {c.employee_id_history.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No changes yet.</p>
+            ) : (
+              <ol className="grid gap-2 text-sm">
+                {c.employee_id_history.map((h) => (
+                  <li key={h.id} className="border-l-2 pl-3">
+                    <div className="font-mono text-xs">
+                      {h.old_employee_id ?? '—'} → <span className="font-semibold">{h.new_employee_id ?? '(removed)'}</span>
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      {h.reason} · {formatDateTime(h.changed_at)}
+                      {h.changed_by ? ` · ${h.changed_by}` : ''}
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className="mt-6 mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold">Tests</h2>
+        <Button size="sm" variant="outline" onClick={() => setLinking(true)}>
+          <LinkIcon /> Link past tests
+        </Button>
+      </div>
       <DataTable
         table={table}
         pagination={tests.length > 25}
         onRowClick={(t) => navigate(`/admin/tests/${t.id}`)}
-        emptyMessage="No tests yet — use “Create test” to issue one."
+        emptyMessage="No tests yet — use “Create test”, or “Link past tests” to attach a hiring test taken before this record existed."
       />
 
       {editingExcel && <ExcelDialog candidate={c} onClose={() => setEditingExcel(false)} />}
+      {(employmentDialog === 'hire' || employmentDialog === 'confirm') && (
+        <EmploymentDialog person={c} mode={employmentDialog} onClose={() => setEmploymentDialog(null)} />
+      )}
+      {employmentDialog === 'change-id' && <ChangeEmployeeIdDialog person={c} onClose={() => setEmploymentDialog(null)} />}
+      {employmentDialog === 'leave' && <LeaveDialog person={c} onClose={() => setEmploymentDialog(null)} />}
+      {linking && <LinkTestsDialog person={c} onClose={() => setLinking(false)} />}
+      <ConfirmDialog
+        open={unlinking !== null}
+        onOpenChange={(open) => !open && setUnlinking(null)}
+        title={`Unlink ${unlinking?.test_id ?? 'test'} from ${c.name}?`}
+        description="The test and its result are kept; it just won't be attached to this person (or count in their reports) until linked again."
+        confirmLabel="Unlink"
+        onConfirm={() => unlinking && unlink.mutate(unlinking)}
+      />
     </>
   )
 }

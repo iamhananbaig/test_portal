@@ -13,7 +13,7 @@ import { useDebounce } from "@/hooks/useDebounce"
 import type { CandidateOption, Page } from "@/lib/types"
 import api from "@/services/api"
 
-const label = (c: CandidateOption) => `${c.name} — ${c.cnic}`
+const label = (c: CandidateOption) => [c.name, c.employee_id, c.phone ?? c.email ?? c.cnic].filter(Boolean).join(' — ')
 
 /**
  * Candidate combobox that searches the server as you type (name, CNIC or email), so it works for any
@@ -23,7 +23,7 @@ export function CandidatePicker({
   id,
   value,
   onChange,
-  placeholder = "Search by name or CNIC…",
+  placeholder = "Search name, employee ID, phone, email or CNIC…",
 }: {
   id?: string
   value: CandidateOption | null
@@ -65,9 +65,18 @@ export function CandidatePicker({
         <ComboboxEmpty>{query.isFetching ? "Searching…" : "No candidate matches."}</ComboboxEmpty>
         <ComboboxList>
           {(c: CandidateOption) => (
-            <ComboboxItem key={c.id} value={c}>
-              <span className="truncate">{c.name}</span>
-              <span className="ml-auto font-mono text-xs text-muted-foreground">{c.cnic}</span>
+            // Two lines so people with the same name can be told apart; pr-7 keeps text clear of the tick.
+            <ComboboxItem key={c.id} value={c} className="items-start pr-7">
+              <span className="min-w-0 flex-1">
+                <span className="flex items-baseline gap-2">
+                  <span className="truncate font-medium">{c.name}</span>
+                  {c.employee_id && <span className="shrink-0 font-mono text-[0.65rem] text-muted-foreground">{c.employee_id}</span>}
+                  {c.designation && <span className="truncate text-[0.65rem] text-muted-foreground">{c.designation}</span>}
+                </span>
+                <span className="block truncate text-[0.65rem] text-muted-foreground">
+                  {[c.phone, c.email, c.cnic].filter(Boolean).join(' · ') || 'No contact details'}
+                </span>
+              </span>
             </ComboboxItem>
           )}
         </ComboboxList>

@@ -93,6 +93,10 @@ const statusTone: Record<string, keyof typeof tones> = {
   descriptive: "purple",
   manual: "muted",
   auto: "amber",
+  candidate: "muted",
+  probation: "amber",
+  confirmed: "green",
+  left: "red",
 }
 
 const statusLabel: Record<string, string> = {
@@ -101,6 +105,10 @@ const statusLabel: Record<string, string> = {
   mcq: "MCQ",
   auto: "Auto-submitted",
   manual: "Submitted",
+  candidate: "Candidate",
+  probation: "Probation",
+  confirmed: "Employee",
+  left: "Left",
 }
 
 /** Test / record status pill. Accepts API values ("pending_review") and labels them. */

@@ -5,6 +5,7 @@ import { MagnifyingGlassIcon } from '@phosphor-icons/react'
 
 import { PageHeader } from '@/components/app/app-layout'
 import { DataTable } from '@/components/app/data-table'
+import { LeftTestBadge } from '@/components/app/left-test-badge'
 import { TestIdLink } from '@/components/app/test-id-link'
 import { columnHelper } from '@/components/app/data-table-columns'
 import { Score } from '@/components/app/score'
@@ -29,6 +30,7 @@ interface Result {
   submitted_at: string | null
   total_obtained: number | null
   is_finalized: boolean
+  left_test_count?: number
 }
 
 const helper = columnHelper<Result>()
@@ -46,7 +48,12 @@ const columns = helper.columns([
   }),
   helper.accessor('test_id', {
     header: 'Test ID',
-    cell: (info) => <TestIdLink id={info.row.original.id} testId={info.getValue()} />,
+    cell: (info) => (
+      <span className="inline-flex items-center gap-1.5">
+        <TestIdLink id={info.row.original.id} testId={info.getValue()} />
+        <LeftTestBadge count={info.row.original.left_test_count} />
+      </span>
+    ),
   }),
   helper.accessor('total_obtained', {
     header: 'Score',

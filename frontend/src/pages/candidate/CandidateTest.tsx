@@ -26,6 +26,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { getErrorMessage } from '@/lib/errors'
 import { cn, formatMarks } from '@/lib/utils'
 import { candidateApi } from '@/services/api'
+import { useIntegrityLog } from '@/hooks/use-integrity-log'
+import { toast } from '@/lib/toast'
 
 interface QuestionOption {
   id: number
@@ -512,6 +514,14 @@ export default function CandidateTest() {
     return () => window.removeEventListener('keydown', onKey)
   })
 
+  const { allowNextBlur } = useIntegrityLog({
+    testId,
+    active: !loading && hasData && remainingSeconds > 0,
+    questionNumber: () => currentIndex + 1,
+    onLeftAndReturned: (seconds) =>
+      toast.warning('You left the test', `Away for ${seconds < 60 ? `${seconds}s` : `${Math.round(seconds / 60)} min`}. Leaving the test window is recorded.`),
+  })
+
   if (loading) return <Loading label="Loading your test…" />
 
   if (error) {
@@ -595,6 +605,9 @@ export default function CandidateTest() {
         <span className="flex items-center gap-2">
           <FlagIcon weight="fill" className="size-3 text-amber-500" /> Flagged for review
         </span>
+        <p className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-2 text-amber-800 dark:text-amber-300">
+          Stay on this page. Switching tabs or windows, and copy/paste, are recorded and shown to the hiring team.
+        </p>
         <div className="mt-2 hidden gap-1 border-t pt-3 lg:grid">
           <span className="font-medium">Keyboard</span>
           <span className="flex items-center gap-1">
@@ -748,7 +761,10 @@ export default function CandidateTest() {
                       </Button>
                     </div>
                   ) : (
-                    <Button type="button" variant="ghost" size="sm" onClick={() => answerImageRef.current?.click()}>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => {
+                        allowNextBlur()
+                        answerImageRef.current?.click()
+                      }}>
                       <ImageIcon /> Attach an image
                     </Button>
                   )}

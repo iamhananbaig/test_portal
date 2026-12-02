@@ -27,6 +27,7 @@ const RULES = [
   'Answers save automatically — watch for “Saved” at the top.',
   'Flag a question to come back to it later.',
   'When time runs out, your test is submitted automatically with the answers saved so far.',
+  'Stay on the test page. Switching to other tabs or windows, copying and pasting are recorded and shown to the hiring team.',
   'Use a laptop or desktop, and keep a steady internet connection.',
 ]
 

@@ -66,6 +66,17 @@ class Test extends Model
         return $this->belongsTo(Candidate::class);
     }
 
+    public function events(): HasMany
+    {
+        return $this->hasMany(TestEvent::class)->orderBy('occurred_at');
+    }
+
+    /** Tab switches + window switches: the headline "left the test" count. */
+    public function leftTestEvents(): HasMany
+    {
+        return $this->hasMany(TestEvent::class)->whereIn('type', [TestEvent::TAB_HIDDEN, TestEvent::WINDOW_BLUR]);
+    }
+
     public function result(): HasOne
     {
         return $this->hasOne(Result::class);

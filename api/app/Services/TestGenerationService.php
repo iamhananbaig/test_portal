@@ -14,7 +14,7 @@ class TestGenerationService
 {
     public function generate(
         string $candidateName,
-        string $candidateCnic,
+        ?string $candidateCnic,
         array $categoryConfig,
         int $durationMinutes,
         ?int $testProfileId = null,
@@ -94,7 +94,7 @@ class TestGenerationService
     public function generateFromProfile(
         TestProfile $profile,
         string $candidateName,
-        string $candidateCnic,
+        ?string $candidateCnic,
         ?int $candidateId = null,
     ): Test {
         $categoryConfig = $profile->categories->map(fn ($cat) => [

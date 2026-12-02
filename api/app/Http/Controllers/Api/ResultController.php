@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\CandidateAnswer;
 use App\Models\Test;
+use App\Models\TestEvent;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\ResourceCollection;
@@ -17,6 +18,7 @@ class ResultController extends Controller
     {
         $query = Test::query()
             ->with('result')
+            ->withCount('leftTestEvents')
             ->whereIn('status', ['completed', 'pending_review']);
 
         if ($search = $request->input('search')) {
@@ -118,6 +120,7 @@ class ResultController extends Controller
                     : null,
             ],
             'progress' => $this->progress($test, $answersByQuestion),
+            'integrity' => $this->integrity($test),
             'result' => $result ? [
                 'mcq_marks' => (float) $result->mcq_marks,
                 'descriptive_marks' => (float) $result->descriptive_marks,
@@ -167,6 +170,34 @@ class ResultController extends Controller
             'mcq_total_marks' => (float) $test->test_questions->where('question_type', 'mcq')->sum('question_marks'),
             'flagged' => $answersByQuestion->where('is_flagged', true)->count(),
             'last_activity_at' => $answersByQuestion->max('updated_at'),
+        ];
+    }
+
+    /**
+     * Tab switches and similar events recorded while the candidate took the test.
+     *
+     * @return array<string, mixed>
+     */
+    private function integrity(Test $test): array
+    {
+        $events = $test->events()->get();
+        $left = $events->whereIn('type', [TestEvent::TAB_HIDDEN, TestEvent::WINDOW_BLUR]);
+
+        return [
+            'tab_switches' => $events->where('type', TestEvent::TAB_HIDDEN)->count(),
+            'window_switches' => $events->where('type', TestEvent::WINDOW_BLUR)->count(),
+            'time_away_seconds' => (int) $left->sum('duration_seconds'),
+            'longest_away_seconds' => (int) ($left->max('duration_seconds') ?? 0),
+            'copies' => $events->where('type', TestEvent::COPY)->count(),
+            'pastes' => $events->where('type', TestEvent::PASTE)->count(),
+            'reloads' => $events->where('type', TestEvent::PAGE_RELOAD)->count(),
+            'events' => $events->map(fn (TestEvent $e) => [
+                'id' => $e->id,
+                'type' => $e->type,
+                'question_number' => $e->question_number,
+                'duration_seconds' => $e->duration_seconds,
+                'occurred_at' => $e->occurred_at,
+            ])->values(),
         ];
     }
 

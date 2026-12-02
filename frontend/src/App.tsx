@@ -27,6 +27,8 @@ const Marking = lazy(() => import('@/pages/admin/Marking'))
 const MarkingDetail = lazy(() => import('@/pages/admin/MarkingDetail'))
 const Results = lazy(() => import('@/pages/admin/Results'))
 const TestDetail = lazy(() => import('@/pages/admin/TestDetail'))
+const Reports = lazy(() => import('@/pages/admin/Reports'))
+const BulkPeopleUpdate = lazy(() => import('@/pages/admin/BulkPeopleUpdate'))
 const CandidateLogin = lazy(() => import('@/pages/candidate/CandidateLogin'))
 const CandidateInstructions = lazy(() => import('@/pages/candidate/CandidateInstructions'))
 const CandidateTest = lazy(() => import('@/pages/candidate/CandidateTest'))
@@ -75,6 +77,7 @@ export default function App() {
                     <Route path="profiles/:id/edit" element={<TestProfileForm />} />
                     <Route path="candidates" element={<CandidateList />} />
                     <Route path="candidates/new" element={<CandidateForm />} />
+                    <Route path="candidates/bulk-update" element={<BulkPeopleUpdate />} />
                     <Route path="candidates/:id" element={<CandidateDetail />} />
                     <Route path="candidates/:id/edit" element={<CandidateForm />} />
                     <Route path="tests" element={<TestList />} />
@@ -84,6 +87,7 @@ export default function App() {
                     <Route path="marking/:id" element={<MarkingDetail />} />
                     <Route path="results" element={<Results />} />
                     <Route path="results/:id" element={<TestDetail />} />
+                    <Route path="reports" element={<Reports />} />
                   </Route>
                   <Route path="/candidate" element={<CandidateLogin />} />
                   <Route path="/candidate/:testId/instructions" element={<CandidateInstructions />} />

@@ -5,6 +5,7 @@ import { BroadcastIcon, CheckIcon, ClockIcon, FlagIcon, HourglassIcon, PencilLin
 
 import { PageHeader } from '@/components/app/app-layout'
 import { CopyButton } from '@/components/app/copy-button'
+import { IntegrityCard, type Integrity } from '@/components/app/integrity-card'
 import { ZoomableImage } from '@/components/app/image-lightbox'
 import { Score } from '@/components/app/score'
 import { ErrorAlert, Loading, Stat, StatusBadge } from '@/components/app/shared'
@@ -82,6 +83,7 @@ interface Question {
 interface ResultResponse {
   test: TestInfo
   progress: Progress
+  integrity: Integrity
   result: ResultInfo | null
   category_breakdown: CategoryBreakdown[]
   questions: Question[]
@@ -158,6 +160,7 @@ export default function TestDetail() {
 
       {live && <LiveProgress test={test} progress={query.data.progress} fetchedAt={query.dataUpdatedAt} />}
       {notStarted && <NotStarted test={test} />}
+      {live && <IntegrityCard integrity={query.data.integrity} live />}
 
       {finished && (
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
@@ -201,6 +204,8 @@ export default function TestDetail() {
           </CardContent>
         </Card>
       )}
+
+      {finished && <IntegrityCard integrity={query.data.integrity} />}
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">{notStarted ? 'Questions in this test' : live ? 'Answers so far' : 'Answers'}</h2>
