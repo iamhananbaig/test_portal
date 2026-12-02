@@ -2,13 +2,13 @@ import { lazy, Suspense } from 'react'
 import { Routes, Route } from 'react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AuthProvider } from '@/context/AuthContext'
-import { ThemeProvider } from '@/context/ThemeContext'
-import { ToastProvider } from '@/context/ToastContext'
+import { ThemeProvider } from '@/components/theme-provider'
+import { TooltipProvider } from '@/components/ui/tooltip'
+import { Toaster } from '@/components/ui/toast'
 import ErrorBoundary from '@/components/ErrorBoundary'
-import RequireAuth from '@/components/RequireAuth'
 import GuestRoute from '@/components/GuestRoute'
-import AdminLayout from '@/layouts/AdminLayout'
-import Skeleton from '@/components/ui/Skeleton'
+import AppLayout from '@/components/app/app-layout'
+import { Loading } from '@/components/app/shared'
 
 const Login = lazy(() => import('@/pages/admin/Login'))
 const Dashboard = lazy(() => import('@/pages/admin/Dashboard'))
@@ -42,25 +42,15 @@ const queryClient = new QueryClient({
   },
 })
 
-function PageLoader() {
-  return (
-    <div className="py-12 px-6 space-y-4">
-      <Skeleton className="h-8 w-48 mb-6" />
-      <Skeleton className="h-10 w-full" />
-      <Skeleton className="h-10 w-full" />
-      <Skeleton className="h-10 w-full" />
-    </div>
-  )
-}
-
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <ThemeProvider>
-        <ToastProvider>
+      <ThemeProvider storageKey="test-portal-theme">
+        <TooltipProvider>
+        <Toaster>
           <AuthProvider>
             <ErrorBoundary>
-              <Suspense fallback={<PageLoader />}>
+              <Suspense fallback={<Loading />}>
                 <Routes>
                   <Route
                     path="/admin/login"
@@ -72,11 +62,7 @@ export default function App() {
                   />
                   <Route
                     path="/admin"
-                    element={
-                      <RequireAuth>
-                        <AdminLayout />
-                      </RequireAuth>
-                    }
+                    element={<AppLayout />}
                   >
                     <Route index element={<Dashboard />} />
                     <Route path="categories" element={<Categories />} />
@@ -107,7 +93,8 @@ export default function App() {
               </Suspense>
             </ErrorBoundary>
           </AuthProvider>
-        </ToastProvider>
+        </Toaster>
+        </TooltipProvider>
       </ThemeProvider>
     </QueryClientProvider>
   )

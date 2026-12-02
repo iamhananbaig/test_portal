@@ -1,11 +1,19 @@
-import { useState, useCallback, useRef } from 'react'
-import { useNavigate } from 'react-router'
-import { useMutation } from '@tanstack/react-query'
-import { Download, CheckCircle, AlertCircle, FileSpreadsheet, X } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { Link } from 'react-router'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { CheckCircleIcon, DownloadSimpleIcon, FileXlsIcon, WarningCircleIcon, XIcon } from '@phosphor-icons/react'
+
+import { PageHeader } from '@/components/app/app-layout'
+import { ErrorAlert, Stat } from '@/components/app/shared'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Spinner } from '@/components/ui/spinner'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { errorMessage } from '@/lib/errors'
+import { toast } from '@/lib/toast'
+import { cn } from '@/lib/utils'
 import api from '@/services/api'
-import Button from '@/components/ui/Button'
-import Card, { CardContent } from '@/components/ui/Card'
-import PageHeader from '@/components/ui/PageHeader'
 
 interface ValidatedRow {
   row: number
@@ -33,270 +41,264 @@ interface ImportResponse {
   errors: { row: number; error: string }[]
 }
 
+const MAX_BYTES = 10 * 1024 * 1024
+
 export default function BulkUpload() {
-  const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [file, setFile] = useState<File | null>(null)
-  const [preview, setPreview] = useState<ValidateResponse | null>(null)
-  const [importResult, setImportResult] = useState<ImportResponse | null>(null)
   const [dragOver, setDragOver] = useState(false)
+  const [problemsOnly, setProblemsOnly] = useState(false)
 
-  const validateMutation = useMutation({
-    mutationFn: async (file: File) => {
+  const validate = useMutation({
+    mutationFn: async (f: File) => {
       const formData = new FormData()
-      formData.append('file', file)
-      const response = await api.post('/questions/validate-upload', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      })
-      return response.data as ValidateResponse
-    },
-    onSuccess: (data) => {
-      setPreview(data)
+      formData.append('file', f)
+      return (
+        await api.post<ValidateResponse>('/questions/validate-upload', formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        })
+      ).data
     },
   })
 
-  const importMutation = useMutation({
-    mutationFn: async (rows: ValidatedRow[]) => {
-      const validRows = rows.filter((r) => r.errors.length === 0)
-      const response = await api.post('/questions/bulk-import', { rows: validRows })
-      return response.data as ImportResponse
-    },
-    onSuccess: (data) => {
-      setImportResult(data)
+  const importRows = useMutation({
+    mutationFn: async (rows: ValidatedRow[]) => (await api.post<ImportResponse>('/questions/bulk-import', { rows })).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['questions'] })
+      queryClient.invalidateQueries({ queryKey: ['categories'] })
     },
   })
 
-  const handleFile = useCallback((selectedFile: File) => {
-    setFile(selectedFile)
-    setPreview(null)
-    setImportResult(null)
-    validateMutation.mutate(selectedFile)
-  }, [validateMutation])
+  const downloadSample = useMutation({
+    mutationFn: async () => {
+      const response = await api.get<Blob>('/questions/sample-download', { responseType: 'blob' })
+      const url = URL.createObjectURL(response.data)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'sample-mcq-upload.xlsx'
+      link.click()
+      URL.revokeObjectURL(url)
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
 
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault()
-    setDragOver(false)
-    const droppedFile = e.dataTransfer.files[0]
-    if (droppedFile) {
-      handleFile(droppedFile)
+  const pick = (f: File) => {
+    if (!/\.(xlsx|csv)$/i.test(f.name)) {
+      toast.error('Unsupported file', 'Upload an .xlsx or .csv file. Save older .xls files as .xlsx first.')
+      return
     }
-  }, [handleFile])
-
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault()
-    setDragOver(true)
-  }, [])
-
-  const handleDragLeave = useCallback(() => {
-    setDragOver(false)
-  }, [])
-
-  const handleFileInput = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const selectedFile = e.target.files?.[0]
-    if (selectedFile) {
-      handleFile(selectedFile)
+    if (f.size > MAX_BYTES) {
+      toast.error('File too large', 'The limit is 10 MB.')
+      return
     }
-  }, [handleFile])
-
-  const downloadSample = async () => {
-    const response = await api.get('/questions/sample-download', { responseType: 'blob' })
-    const url = window.URL.createObjectURL(new Blob([response.data]))
-    const link = document.createElement('a')
-    link.href = url
-    link.setAttribute('download', 'sample-mcq-upload.xlsx')
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    window.URL.revokeObjectURL(url)
+    setFile(f)
+    importRows.reset()
+    validate.mutate(f)
   }
 
   const reset = () => {
     setFile(null)
-    setPreview(null)
-    setImportResult(null)
-    if (fileInputRef.current) {
-      fileInputRef.current.value = ''
-    }
+    validate.reset()
+    importRows.reset()
+    setProblemsOnly(false)
+    if (fileInputRef.current) fileInputRef.current.value = ''
   }
 
+  const preview = validate.data
   const validRows = preview?.rows.filter((r) => r.errors.length === 0) ?? []
+  const shownRows = preview ? (problemsOnly ? preview.rows.filter((r) => r.errors.length > 0) : preview.rows) : []
+  const result = importRows.data
 
   return (
-    <div>
+    <>
       <PageHeader
-        title="Bulk Upload Questions"
-        action={
-          <Button variant="secondary" onClick={downloadSample} icon={<Download className="h-4 w-4" />}>
-            Download Sample
-          </Button>
-        }
-      />
+        title="Bulk upload"
+        description="Add many MCQs at once from a spreadsheet. Check the preview, then import the valid rows."
+        back={{ to: '/admin/questions', label: 'Questions' }}
+      >
+        <Button size="sm" variant="outline" disabled={downloadSample.isPending} onClick={() => downloadSample.mutate()}>
+          <DownloadSimpleIcon /> Sample file
+        </Button>
+      </PageHeader>
 
-      <Card className="mt-6">
-        <CardContent>
-          {!file && (
-            <div
-              onDrop={handleDrop}
-              onDragOver={handleDragOver}
-              onDragLeave={handleDragLeave}
-              onClick={() => fileInputRef.current?.click()}
-              className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed p-12 transition-colors ${
-                dragOver
-                  ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20'
-                  : 'border-slate-300 dark:border-slate-600 hover:border-primary-400 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-            >
-              <FileSpreadsheet className="mb-3 h-10 w-10 text-slate-400" />
-              <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                Drop your Excel or CSV file here, or click to browse
-              </p>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Supports .xlsx, .xls, .csv (max 10MB)
-              </p>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".xlsx,.xls,.csv"
-                onChange={handleFileInput}
-                className="hidden"
-              />
-            </div>
-          )}
-
-          {file && !preview && !importResult && (
-            <div className="flex items-center gap-3">
-              <FileSpreadsheet className="h-8 w-8 text-primary-500" />
-              <div className="flex-1">
-                <p className="text-sm font-medium text-slate-900 dark:text-slate-100">{file.name}</p>
-                <p className="text-xs text-slate-500">{(file.size / 1024).toFixed(1)} KB</p>
-              </div>
-              {validateMutation.isPending && (
-                <p className="text-sm text-slate-500">Validating...</p>
-              )}
-              <Button variant="ghost" size="sm" onClick={reset}>
-                <X className="h-4 w-4" />
-              </Button>
-            </div>
-          )}
-
-          {validateMutation.isError && (
-            <div className="mt-4 rounded-lg bg-rose-50 dark:bg-rose-900/20 p-4 text-sm text-rose-700 dark:text-rose-400">
-              Failed to validate file. Please check the format and try again.
-            </div>
-          )}
-
-          {preview && !importResult && (
-            <div className="space-y-4">
-              <div className="flex items-center gap-4 text-sm">
-                <span className="text-slate-600 dark:text-slate-400">
-                  Total rows: <strong>{preview.total_rows}</strong>
-                </span>
-                <span className="text-emerald-600">
-                  Valid: <strong>{preview.valid_count}</strong>
-                </span>
-                {preview.invalid_count > 0 && (
-                  <span className="text-rose-600">
-                    Invalid: <strong>{preview.invalid_count}</strong>
-                  </span>
-                )}
-              </div>
-
-              <div className="max-h-96 overflow-auto rounded-lg border border-slate-200 dark:border-slate-700">
-                <table className="w-full text-sm">
-                  <thead className="sticky top-0 bg-slate-50 dark:bg-slate-800">
-                    <tr className="border-b border-slate-200 dark:border-slate-700">
-                      <th className="px-3 py-2 text-left text-xs font-medium text-slate-500">#</th>
-                      <th className="px-3 py-2 text-left text-xs font-medium text-slate-500">Category</th>
-                      <th className="px-3 py-2 text-left text-xs font-medium text-slate-500">Question</th>
-                      <th className="px-3 py-2 text-left text-xs font-medium text-slate-500">A</th>
-                      <th className="px-3 py-2 text-left text-xs font-medium text-slate-500">B</th>
-                      <th className="px-3 py-2 text-left text-xs font-medium text-slate-500">C</th>
-                      <th className="px-3 py-2 text-left text-xs font-medium text-slate-500">D</th>
-                      <th className="px-3 py-2 text-left text-xs font-medium text-slate-500">Answer</th>
-                      <th className="px-3 py-2 text-left text-xs font-medium text-slate-500">Marks</th>
-                      <th className="px-3 py-2 text-left text-xs font-medium text-slate-500">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {preview.rows.map((row) => (
-                      <tr
-                        key={row.row}
-                        className={row.errors.length > 0 ? 'bg-rose-50/50 dark:bg-rose-900/10' : ''}
-                      >
-                        <td className="px-3 py-2 text-slate-500">{row.row}</td>
-                        <td className="px-3 py-2 text-slate-900 dark:text-slate-100">{row.category}</td>
-                        <td className="max-w-[200px] truncate px-3 py-2 text-slate-900 dark:text-slate-100">{row.question}</td>
-                        <td className="px-3 py-2 text-slate-700 dark:text-slate-300">{row.option_a}</td>
-                        <td className="px-3 py-2 text-slate-700 dark:text-slate-300">{row.option_b}</td>
-                        <td className="px-3 py-2 text-slate-700 dark:text-slate-300">{row.option_c}</td>
-                        <td className="px-3 py-2 text-slate-700 dark:text-slate-300">{row.option_d}</td>
-                        <td className="px-3 py-2 font-medium text-primary-600">{row.correct_answer}</td>
-                        <td className="px-3 py-2 text-slate-700 dark:text-slate-300">{row.marks}</td>
-                        <td className="px-3 py-2">
-                          {row.errors.length > 0 ? (
-                            <span className="inline-flex items-center gap-1 text-rose-600">
-                              <AlertCircle className="h-3.5 w-3.5" />
-                              {row.errors[0]}
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-emerald-600">
-                              <CheckCircle className="h-3.5 w-3.5" />
-                              Valid
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="flex justify-end gap-2">
-                <Button variant="secondary" onClick={reset}>Cancel</Button>
-                <Button
-                  onClick={() => importMutation.mutate(validRows)}
-                  loading={importMutation.isPending}
-                  disabled={validRows.length === 0}
-                >
-                  Import {validRows.length} Questions
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {importResult && (
-            <div className="space-y-4">
-              <div className="rounded-lg bg-emerald-50 dark:bg-emerald-900/20 p-6 text-center">
-                <CheckCircle className="mx-auto h-10 w-10 text-emerald-600 mb-2" />
-                <p className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-                  {importResult.imported} questions imported successfully
+      {result ? (
+        <Card className="max-w-2xl">
+          <CardContent className="space-y-4">
+            <div className="flex items-start gap-3">
+              <CheckCircleIcon className="mt-0.5 size-6 shrink-0 text-emerald-600 dark:text-emerald-400" weight="fill" />
+              <div>
+                <h2 className="font-semibold">
+                  {result.imported} question{result.imported === 1 ? '' : 's'} imported
+                </h2>
+                <p className="text-sm text-muted-foreground">
+                  They are active and can be drawn into new tests now.
+                  {result.failed > 0 && ` ${result.failed} row${result.failed === 1 ? '' : 's'} failed — see below.`}
                 </p>
-                {importResult.failed > 0 && (
-                  <p className="mt-1 text-sm text-rose-600">
-                    {importResult.failed} questions failed
-                  </p>
-                )}
-              </div>
-
-              {importResult.errors.length > 0 && (
-                <div className="rounded-lg bg-rose-50 dark:bg-rose-900/20 p-4">
-                  <p className="mb-2 text-sm font-medium text-rose-700 dark:text-rose-400">Errors:</p>
-                  <ul className="space-y-1 text-sm text-rose-600">
-                    {importResult.errors.map((err, i) => (
-                      <li key={i}>Row {err.row}: {err.error}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              <div className="flex justify-end gap-2">
-                <Button variant="secondary" onClick={reset}>Upload Another</Button>
-                <Button onClick={() => navigate('/admin/questions')}>Go to Question Bank</Button>
               </div>
             </div>
+            {result.errors.length > 0 && (
+              <ul className="list-disc space-y-0.5 rounded-md border border-destructive/30 bg-destructive/5 py-2 pr-3 pl-7 text-sm">
+                {result.errors.map((err) => (
+                  <li key={err.row}>
+                    Row {err.row}: {err.error}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="flex gap-2">
+              <Button variant="outline" onClick={reset}>
+                Upload another file
+              </Button>
+              <Button nativeButton={false} render={<Link to="/admin/questions" />}>Go to questions</Button>
+            </div>
+          </CardContent>
+        </Card>
+      ) : !file ? (
+        <Card className="max-w-2xl">
+          <CardContent>
+            <button
+              type="button"
+              onDrop={(e) => {
+                e.preventDefault()
+                setDragOver(false)
+                const dropped = e.dataTransfer.files[0]
+                if (dropped) pick(dropped)
+              }}
+              onDragOver={(e) => {
+                e.preventDefault()
+                setDragOver(true)
+              }}
+              onDragLeave={() => setDragOver(false)}
+              onClick={() => fileInputRef.current?.click()}
+              className={cn(
+                'flex w-full flex-col items-center justify-center rounded-lg border-2 border-dashed p-10 text-center transition-colors',
+                dragOver ? 'border-primary bg-primary/5' : 'hover:border-primary/50 hover:bg-muted/40',
+              )}
+            >
+              <FileXlsIcon className="mb-2 size-9 text-muted-foreground" />
+              <span className="text-sm font-medium">Drop a spreadsheet here, or click to choose one</span>
+              <span className="mt-1 text-xs text-muted-foreground">.xlsx or .csv, up to 10 MB</span>
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".xlsx,.csv"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                if (f) pick(f)
+              }}
+            />
+            <ol className="mt-4 list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
+              <li>Download the sample file and keep its columns: Category, Question, Option A–D, Correct Answer (A–D), Marks.</li>
+              <li>The category must already exist (exact name). Numbers and “0” are fine as options.</li>
+              <li>Upload it, review the preview, then import. Rows with problems are skipped.</li>
+            </ol>
+          </CardContent>
+        </Card>
+      ) : (
+        <>
+          <div className="mb-4 flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">
+            <FileXlsIcon className="size-4 text-muted-foreground" />
+            <span className="font-medium">{file.name}</span>
+            <span className="text-muted-foreground">{(file.size / 1024).toFixed(1)} KB</span>
+            {validate.isPending && (
+              <span className="flex items-center gap-1.5 text-muted-foreground">
+                <Spinner /> Checking rows…
+              </span>
+            )}
+            <Button variant="ghost" size="icon-sm" className="ml-auto" aria-label="Choose a different file" onClick={reset}>
+              <XIcon />
+            </Button>
+          </div>
+
+          <ErrorAlert error={validate.error ?? importRows.error} />
+
+          {preview && (
+            <>
+              <div className="mb-4 grid grid-cols-3 gap-3 sm:max-w-xl">
+                <Stat label="Rows" value={preview.total_rows} />
+                <Stat label="Ready to import" value={preview.valid_count} />
+                <Stat label="With problems" value={preview.invalid_count} tone={preview.invalid_count ? 'danger' : undefined} />
+              </div>
+
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox checked={problemsOnly} onCheckedChange={(on) => setProblemsOnly(on === true)} disabled={!preview.invalid_count} />
+                  Show only rows with problems
+                </label>
+                <div className="flex gap-2">
+                  <Button variant="outline" onClick={reset}>
+                    Cancel
+                  </Button>
+                  <Button disabled={!validRows.length || importRows.isPending} onClick={() => importRows.mutate(validRows)}>
+                    {importRows.isPending && <Spinner />} Import {validRows.length} question{validRows.length === 1 ? '' : 's'}
+                  </Button>
+                </div>
+              </div>
+
+              <div className="max-h-[60vh] overflow-auto rounded-lg border">
+                <Table sticky>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="w-10">Row</TableHead>
+                      <TableHead>Category</TableHead>
+                      <TableHead>Question</TableHead>
+                      <TableHead>A</TableHead>
+                      <TableHead>B</TableHead>
+                      <TableHead>C</TableHead>
+                      <TableHead>D</TableHead>
+                      <TableHead>Answer</TableHead>
+                      <TableHead className="text-right">Marks</TableHead>
+                      <TableHead>Check</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {shownRows.map((row) => {
+                      const bad = row.errors.length > 0
+                      return (
+                        <TableRow key={row.row} className={cn(bad && 'bg-destructive/5')}>
+                          <TableCell className="text-muted-foreground tabular-nums">{row.row}</TableCell>
+                          <TableCell>{row.category || '—'}</TableCell>
+                          <TableCell className="max-w-64 truncate" title={row.question}>
+                            {row.question || '—'}
+                          </TableCell>
+                          {(['option_a', 'option_b', 'option_c', 'option_d'] as const).map((k) => (
+                            <TableCell
+                              key={k}
+                              className={cn(
+                                'max-w-32 truncate',
+                                row.correct_answer === k.slice(-1).toUpperCase() && 'font-medium text-emerald-700 dark:text-emerald-400',
+                              )}
+                            >
+                              {row[k]}
+                            </TableCell>
+                          ))}
+                          <TableCell className="font-medium">{row.correct_answer}</TableCell>
+                          <TableCell className="text-right tabular-nums">{row.marks}</TableCell>
+                          <TableCell>
+                            {bad ? (
+                              <span className="flex items-start gap-1 text-destructive">
+                                <WarningCircleIcon className="mt-0.5 size-3.5 shrink-0" />
+                                <span className="text-xs whitespace-normal">{row.errors.join('; ')}</span>
+                              </span>
+                            ) : (
+                              <span className="flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400">
+                                <CheckCircleIcon className="size-3.5" /> OK
+                              </span>
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+            </>
           )}
-        </CardContent>
-      </Card>
-    </div>
+        </>
+      )}
+    </>
   )
 }

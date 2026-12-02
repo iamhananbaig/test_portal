@@ -79,20 +79,23 @@ cd api && npm run build         # vite build (Blade assets)
 
 ## Frontend Conventions
 
-- **Tailwind v4** with custom theme tokens in `frontend/src/index.css` — uses `@theme` directive, not `tailwind.config.js`
-- Custom color palette: `primary-*` (blue), `slate-*` (neutrals), semantic `emerald-*`, `amber-*`, `rose-*`, `violet-*`
-- Font: **Plus Jakarta Sans** (defined in `index.css`), not Inter
-- Reusable UI components in `frontend/src/components/ui/` (Button, Input, Card, Table, Modal, etc.)
-- **lucide-react** for icons (not heroicons or fontawesome)
-- **axios** for API calls with JWT interceptor in `frontend/src/services/api.ts`
-  - `default export api` — admin API client (attaches Bearer token, redirects to `/admin/login` on 401)
-  - `candidateApi` — public candidate API client (no auth headers)
-- **react-router v8** for routing. Admin routes under `/admin`, candidate routes under `/candidate`.
-- Auth context at `frontend/src/context/AuthContext.tsx` — stores token + user in localStorage
-- Vite dev server proxies `/api` and `/storage` to `http://127.0.0.1:8000` (backend)
-- Pages export default functions, no barrel exports
-- **react-hook-form** with **zod** schemas for form validation (see `frontend/src/lib/validations.ts`)
-- **@tanstack/react-query** for server state management and caching
+House style shared with the other finance apps (`~/Projects/ifrs16_new`, sales_recon, payables_aging) — copy from there rather than inventing new patterns.
+
+- **shadcn/ui on @base-ui/react** (`components.json`, style `radix-nova`) in `frontend/src/components/ui/` — copied from ifrs16; don't restyle them per page
+- **Theme**: CSS-variable tokens in `frontend/src/index.css` (`bg-background`, `text-muted-foreground`, `border`, `primary`, `destructive`…). Use tokens or `components/app/tones.ts`; a raw palette colour needs a `dark:` pair
+- Font: **Inter Variable** (`@fontsource-variable/inter`). Icons: **@phosphor-icons/react** (`…Icon` names) — not lucide
+- **App shell**: `components/app/app-layout.tsx` — grouped collapsible sidebar, sticky top bar, `PageHeader` (title, description, `back` link, actions as children)
+- **Shared**: `components/app/shared.tsx` (`Stat`, `StatusBadge`, `ErrorAlert`, `Loading`, `EmptyState`, `Description`), `data-table.tsx` + `data-table-columns.tsx` (TanStack Table v9, mobile cards), `score.tsx`, `confirm-dialog.tsx` (never `window.confirm`), `copy-button.tsx`, `image-lightbox.tsx`, `category-rows.tsx`, `searchable-select.tsx`, `candidate-shell.tsx`
+- **Lists**: filters/page live in the URL via `hooks/use-list-params.ts`; server-paged lists use `hooks/use-server-table.ts` with `DataTable`
+- **Selects**: `NativeSelect` for short lists, `SearchableSelect` (Combobox) for long ones (e.g. candidates)
+- **Toasts**: `toast.success/error` from `@/lib/toast` (base-ui toast). Errors: `errorMessage` / `fieldErrors` from `@/lib/errors`
+- **Dates / numbers**: `formatDate`, `formatDateTime`, `formatMarks`, `percent`, `formatCnic` in `@/lib/utils`
+- Component files export only components (oxlint `only-export-components`); helpers go in `lib/` or `hooks/`. A `Button` rendering a `<Link>` needs `nativeButton={false}`
+- **axios** clients in `frontend/src/services/api.ts`: default `api` (Bearer token, refreshes an expired token once, then redirects to `/admin/login`) and `candidateApi` (public)
+- **react-router v8**. Admin routes under `/admin`, candidate routes under `/candidate`. Pages export default functions, no barrel exports
+- Auth context at `frontend/src/context/AuthContext.tsx` — token + user in localStorage
+- Vite dev server proxies `/api` and `/storage` to `http://127.0.0.1:8000`
+- **react-hook-form** + **zod** for larger forms; **@tanstack/react-query** for server state
 
 ## Database
 

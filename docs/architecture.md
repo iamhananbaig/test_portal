@@ -41,7 +41,8 @@ Two separate `package.json` files:
 | Styling | Tailwind CSS v4 (custom `@theme` tokens) |
 | Database | MySQL 8 (dev/prod), SQLite in-memory (tests) |
 | Auth | JWT via `tymon/jwt-auth` |
-| Icons | lucide-react |
+| Icons | @phosphor-icons/react |
+| UI components | shadcn/ui on @base-ui/react (same house style as ifrs16) |
 | Forms | react-hook-form + zod validation |
 | Data fetching | @tanstack/react-query + axios |
 | Linting | oxlint (frontend), Laravel Pint (backend) |

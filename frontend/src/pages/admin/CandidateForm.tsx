@@ -1,218 +1,205 @@
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
-import { useForm } from 'react-hook-form'
+import { Controller, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Upload, FileText, X } from 'lucide-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { FileTextIcon, UploadSimpleIcon, XIcon } from '@phosphor-icons/react'
+
+import { PageHeader } from '@/components/app/app-layout'
+import { ErrorAlert, Loading } from '@/components/app/shared'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
+import { Input } from '@/components/ui/input'
+import { Spinner } from '@/components/ui/spinner'
+import { fieldErrors } from '@/lib/errors'
+import { toast } from '@/lib/toast'
+import { formatCnic } from '@/lib/utils'
 import api from '@/services/api'
-import Button from '@/components/ui/Button'
-import Input from '@/components/ui/Input'
-import Card, { CardContent, CardHeader } from '@/components/ui/Card'
-import Skeleton from '@/components/ui/Skeleton'
-import PageHeader from '@/components/ui/PageHeader'
-import { useToast } from '@/context/useToast'
-import { getErrorMessage } from '@/lib/errors'
 
 const candidateSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-  cnic: z.string().length(15, 'CNIC must be 15 characters (XXXXX-XXXXXXX-X)'),
-  email: z.string().email('Invalid email').or(z.literal('')).optional(),
-  phone: z.string().optional(),
+  name: z.string().trim().min(1, 'Enter the candidate’s name'),
+  cnic: z.string().regex(/^\d{5}-\d{7}-\d$/, 'CNIC must be 13 digits: 35202-1234567-1'),
+  email: z.string().email('Enter a valid email').or(z.literal('')),
+  phone: z.string().max(20, 'Up to 20 characters'),
 })
 
-type CandidateForm = z.infer<typeof candidateSchema>
+type CandidateFormData = z.infer<typeof candidateSchema>
+
+interface CandidateRecord {
+  id: number
+  name: string
+  cnic: string
+  email: string | null
+  phone: string | null
+  cv_path: string | null
+}
+
+const MAX_CV_BYTES = 5 * 1024 * 1024
 
 export default function CandidateForm() {
   const { id } = useParams()
   const isEdit = Boolean(id)
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const { success, error: toastError } = useToast()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [cvFile, setCvFile] = useState<File | null>(null)
-  const [cvFileName, setCvFileName] = useState<string | null>(null)
 
-  const { data: candidate, isLoading: candidateLoading } = useQuery({
+  const candidate = useQuery({
     queryKey: ['candidate', id],
-    queryFn: async () => {
-      const response = await api.get(`/candidates/${id}`)
-      return response.data.data
-    },
     enabled: isEdit,
+    queryFn: async () => (await api.get<{ data: CandidateRecord }>(`/candidates/${id}`)).data.data,
   })
 
-  const { register, handleSubmit, formState: { errors }, reset } = useForm<CandidateForm>({
+  const {
+    register,
+    control,
+    handleSubmit,
+    reset,
+    setError,
+    formState: { errors },
+  } = useForm<CandidateFormData>({
     resolver: zodResolver(candidateSchema),
-    defaultValues: {
-      name: '',
-      cnic: '',
-      email: '',
-      phone: '',
-    },
+    defaultValues: { name: '', cnic: '', email: '', phone: '' },
   })
 
   useEffect(() => {
-    if (candidate) {
-      reset({
-        name: candidate.name,
-        cnic: candidate.cnic,
-        email: candidate.email ?? '',
-        phone: candidate.phone ?? '',
-      })
-    }
-  }, [candidate, reset])
+    const c = candidate.data
+    if (c) reset({ name: c.name, cnic: c.cnic, email: c.email ?? '', phone: c.phone ?? '' })
+  }, [candidate.data, reset])
 
-  const existingCvName = candidate?.cv_path ? candidate.cv_path.split('/').pop() ?? null : null
-  const displayCvName = cvFileName ?? existingCvName
-
-  const mutation = useMutation({
-    mutationFn: async (data: CandidateForm) => {
-      const payload = {
-        name: data.name,
-        cnic: data.cnic,
-        email: data.email || null,
-        phone: data.phone || null,
-      }
-
-      let response
-      if (isEdit) {
-        response = await api.put(`/candidates/${id}`, payload)
-      } else {
-        response = await api.post('/candidates', payload)
-      }
-
+  const save = useMutation({
+    mutationFn: async (data: CandidateFormData) => {
+      const payload = { name: data.name, cnic: data.cnic, email: data.email || null, phone: data.phone || null }
+      const response = isEdit
+        ? await api.put<{ data: CandidateRecord }>(`/candidates/${id}`, payload)
+        : await api.post<{ data: CandidateRecord }>('/candidates', payload)
+      const savedId = response.data.data.id
       if (cvFile) {
-        const candidateId = isEdit ? id : response.data.data.id
         const formData = new FormData()
         formData.append('cv', cvFile)
-        await api.post(`/candidates/${candidateId}/cv`, formData, {
-          headers: { 'Content-Type': 'multipart/form-data' },
-        })
+        await api.post(`/candidates/${savedId}/cv`, formData, { headers: { 'Content-Type': 'multipart/form-data' } })
       }
-
-      return response
+      return savedId
     },
-    onSuccess: () => {
+    onSuccess: (savedId) => {
       queryClient.invalidateQueries({ queryKey: ['candidates'] })
-      success(isEdit ? 'Candidate updated.' : 'Candidate created.')
-      navigate('/admin/candidates')
+      queryClient.invalidateQueries({ queryKey: ['candidate', String(savedId)] })
+      toast.success(isEdit ? 'Candidate saved' : 'Candidate added')
+      navigate(`/admin/candidates/${savedId}`)
     },
-    onError: (err) => {
-      toastError(getErrorMessage(err))
+    onError: (e) => {
+      // Surface server validation (e.g. "CNIC has already been taken") on the matching field.
+      Object.entries(fieldErrors(e)).forEach(([field, messages]) => {
+        if (field in candidateSchema.shape) setError(field as keyof CandidateFormData, { message: messages[0] })
+      })
     },
   })
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    if (file.size > 5 * 1024 * 1024) {
-      toastError('File must be under 5MB.')
-      return
-    }
-    setCvFile(file)
-    setCvFileName(file.name)
-  }
+  if (isEdit && candidate.isPending) return <Loading />
 
-  if (isEdit && candidateLoading) {
-    return (
-      <div className="space-y-4">
-        <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-64 w-full" />
-      </div>
-    )
-  }
+  const existingCv = candidate.data?.cv_path ?? null
+  const hasServerFieldErrors = Object.keys(fieldErrors(save.error)).length > 0
 
   return (
-    <div className="mx-auto max-w-2xl">
-      <div className="mb-6 flex items-center gap-3">
-        <button
-          onClick={() => navigate('/admin/candidates')}
-          className="rounded-lg p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
-        >
-          <ArrowLeft className="h-5 w-5" />
-        </button>
-        <PageHeader title={isEdit ? 'Edit Candidate' : 'Add Candidate'} />
-      </div>
+    <>
+      <PageHeader
+        title={isEdit ? `Edit ${candidate.data?.name ?? 'candidate'}` : 'Add candidate'}
+        back={isEdit ? { to: `/admin/candidates/${id}`, label: candidate.data?.name ?? 'Candidate' } : { to: '/admin/candidates', label: 'Candidates' }}
+      />
+      <ErrorAlert error={candidate.error ?? (hasServerFieldErrors ? null : save.error)} />
 
-      <Card>
-        <CardHeader>{isEdit ? 'Update candidate details' : 'Add a new candidate'}</CardHeader>
-        <CardContent>
-          <form onSubmit={handleSubmit((data) => mutation.mutate(data))} className="space-y-6">
-            <Input
-              label="Full Name"
-              placeholder="John Doe"
-              error={errors.name?.message}
-              {...register('name')}
-            />
-
-            <Input
-              label="CNIC"
-              placeholder="12345-1234567-1"
-              error={errors.cnic?.message}
-              {...register('cnic')}
-            />
-
-            <Input
-              label="Email"
-              placeholder="john@example.com (optional)"
-              error={errors.email?.message}
-              {...register('email')}
-            />
-
-            <Input
-              label="Phone"
-              placeholder="0300-1234567 (optional)"
-              error={errors.phone?.message}
-              {...register('phone')}
-            />
-
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300">
-                CV (optional)
-              </label>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".pdf,.doc,.docx"
-                onChange={handleFileChange}
-                className="hidden"
-              />
-              {displayCvName ? (
-                <div className="flex items-center gap-3 rounded-lg border border-slate-200 dark:border-slate-700 p-3">
-                  <FileText className="h-5 w-5 text-primary-500" />
-                  <span className="flex-1 text-sm truncate">{displayCvName}</span>
-                  <button
-                    type="button"
-                    onClick={() => { setCvFile(null); setCvFileName(null) }}
-                    className="text-slate-400 hover:text-slate-600"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
+      <form onSubmit={(e) => handleSubmit((data) => save.mutate(data))(e)} className="grid max-w-2xl gap-4">
+        <Card>
+          <CardContent>
+            <FieldGroup>
+              <Field data-invalid={Boolean(errors.name)}>
+                <FieldLabel htmlFor="name">Full name</FieldLabel>
+                <Input id="name" autoFocus={!isEdit} aria-invalid={Boolean(errors.name)} {...register('name')} />
+                {errors.name && <FieldError>{errors.name.message}</FieldError>}
+              </Field>
+              <Field data-invalid={Boolean(errors.cnic)}>
+                <FieldLabel htmlFor="cnic">CNIC</FieldLabel>
+                <Controller
+                  control={control}
+                  name="cnic"
+                  render={({ field }) => (
+                    <Input
+                      id="cnic"
+                      inputMode="numeric"
+                      placeholder="35202-1234567-1"
+                      className="font-mono sm:max-w-56"
+                      aria-invalid={Boolean(errors.cnic)}
+                      value={field.value}
+                      onBlur={field.onBlur}
+                      onChange={(e) => field.onChange(formatCnic(e.target.value))}
+                    />
+                  )}
+                />
+                {errors.cnic ? <FieldError>{errors.cnic.message}</FieldError> : <FieldDescription>Dashes are added for you.</FieldDescription>}
+              </Field>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field data-invalid={Boolean(errors.email)}>
+                  <FieldLabel htmlFor="email">Email (optional)</FieldLabel>
+                  <Input id="email" type="email" aria-invalid={Boolean(errors.email)} {...register('email')} />
+                  {errors.email && <FieldError>{errors.email.message}</FieldError>}
+                </Field>
+                <Field data-invalid={Boolean(errors.phone)}>
+                  <FieldLabel htmlFor="phone">Phone (optional)</FieldLabel>
+                  <Input id="phone" type="tel" placeholder="0300-1234567" aria-invalid={Boolean(errors.phone)} {...register('phone')} />
+                  {errors.phone && <FieldError>{errors.phone.message}</FieldError>}
+                </Field>
+              </div>
+              <Field>
+                <FieldLabel>CV (optional)</FieldLabel>
+                <div className="flex flex-wrap items-center gap-2">
+                  {(cvFile || existingCv) && (
+                    <span className="inline-flex items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-1 text-sm">
+                      <FileTextIcon className="size-4 text-muted-foreground" />
+                      {cvFile ? cvFile.name : 'CV on file'}
+                      {cvFile && (
+                        <button type="button" aria-label="Remove selected file" className="text-muted-foreground hover:text-foreground" onClick={() => setCvFile(null)}>
+                          <XIcon className="size-3.5" />
+                        </button>
+                      )}
+                    </span>
+                  )}
+                  <Button type="button" variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>
+                    <UploadSimpleIcon /> {existingCv || cvFile ? 'Replace' : 'Upload CV'}
+                  </Button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".pdf,.doc,.docx"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0]
+                      e.target.value = ''
+                      if (!file) return
+                      if (file.size > MAX_CV_BYTES) {
+                        toast.error('File too large', 'CVs can be up to 5 MB.')
+                        return
+                      }
+                      setCvFile(file)
+                    }}
+                  />
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex w-full items-center justify-center gap-2 rounded-lg border-2 border-dashed border-slate-300 dark:border-slate-600 p-6 text-sm text-slate-500 hover:border-primary-400 hover:text-primary-600 transition-colors"
-                >
-                  <Upload className="h-4 w-4" />
-                  Click to upload CV (PDF, DOC, DOCX — max 5MB)
-                </button>
-              )}
-            </div>
+                <FieldDescription>PDF or Word, up to 5 MB.</FieldDescription>
+              </Field>
+            </FieldGroup>
+          </CardContent>
+        </Card>
 
-            <div className="flex justify-end gap-3 border-t border-slate-200 dark:border-slate-700 pt-4">
-              <Button type="button" variant="ghost" onClick={() => navigate('/admin/candidates')}>
-                Cancel
-              </Button>
-              <Button type="submit" loading={mutation.isPending}>
-                {isEdit ? 'Update Candidate' : 'Add Candidate'}
-              </Button>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
-    </div>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={() => navigate(isEdit ? `/admin/candidates/${id}` : '/admin/candidates')}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={save.isPending}>
+            {save.isPending && <Spinner />} {isEdit ? 'Save changes' : 'Add candidate'}
+          </Button>
+        </div>
+      </form>
+    </>
   )
 }

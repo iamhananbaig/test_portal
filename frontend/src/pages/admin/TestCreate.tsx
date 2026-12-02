@@ -1,32 +1,26 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router'
-import { useForm, useWatch, useFieldArray } from 'react-hook-form'
-import { zodResolver } from '@hookform/resolvers/zod'
-import { z } from 'zod'
-import { useQuery, useMutation } from '@tanstack/react-query'
-import { ClipboardCopy, CheckCircle } from 'lucide-react'
+import { Link, useNavigate, useSearchParams } from 'react-router'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { CheckCircleIcon } from '@phosphor-icons/react'
+
+import { PageHeader } from '@/components/app/app-layout'
+import { CategoryRowsEditor } from '@/components/app/category-rows'
+import { CopyButton } from '@/components/app/copy-button'
+import { ErrorAlert } from '@/components/app/shared'
+import { SearchableSelect } from '@/components/app/searchable-select'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
+import { Input } from '@/components/ui/input'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { Spinner } from '@/components/ui/spinner'
+import { useCategories } from '@/hooks/use-categories'
+import { categoryRowProblems, type CategoryRow } from '@/lib/category-rows'
+import { fieldErrors } from '@/lib/errors'
+import type { Page, TestProfile } from '@/lib/types'
+import { formatCnic, formatDateTime } from '@/lib/utils'
 import api from '@/services/api'
-import Button from '@/components/ui/Button'
-import Input from '@/components/ui/Input'
-import SearchableSelect from '@/components/ui/SearchableSelect'
-import Card, { CardContent } from '@/components/ui/Card'
-import Modal from '@/components/ui/Modal'
-import PageHeader from '@/components/ui/PageHeader'
-import { formatTime } from '@/utils/dates'
-import { getErrorMessage } from '@/lib/errors'
-
-interface Category {
-  id: number
-  name: string
-  is_active: boolean
-}
-
-interface TestProfile {
-  id: number
-  name: string
-  duration_minutes: number
-  categories: { category_id: number; category_name: string; question_count: number }[]
-}
 
 interface CandidateOption {
   id: number
@@ -34,359 +28,236 @@ interface CandidateOption {
   cnic: string
 }
 
-const testCreateSchema = z.object({
-  test_profile_id: z.string().optional(),
-  candidate_id: z.string().optional(),
-  candidate_name: z.string().min(1, 'Candidate name is required'),
-  candidate_cnic: z.string().min(1, 'CNIC is required'),
-  duration: z.string().min(1, 'Duration is required'),
-  category_rows: z.array(z.object({
-    category_id: z.string().min(1, 'Category is required'),
-    count: z.string().min(1, 'Count is required').refine((v) => Number(v) > 0, 'Count must be at least 1'),
-  })).min(1, 'Add at least one category'),
-})
+interface GeneratedTest {
+  test_id: string
+  candidate_name: string
+  duration_minutes: number
+  total_marks: number
+  expires_at: string
+}
 
-type TestCreateForm = z.infer<typeof testCreateSchema>
+const CUSTOM = ''
 
 export default function TestCreate() {
   const navigate = useNavigate()
-  const [error, setError] = useState('')
-  const [successModal, setSuccessModal] = useState(false)
-  const [generatedTestId, setGeneratedTestId] = useState('')
-  const [generatedExpiry, setGeneratedExpiry] = useState('')
-  const [copied, setCopied] = useState(false)
+  const queryClient = useQueryClient()
+  const [params] = useSearchParams()
+  const categories = useCategories()
 
-  const { data: categories = [] } = useQuery<Category[]>({
-    queryKey: ['categories'],
-    queryFn: async () => {
-      const response = await api.get('/categories', { params: { per_page: 100 } })
-      return response.data.data.filter((c: Category) => c.is_active)
-    },
-  })
+  const [profileId, setProfileId] = useState(params.get('profile') ?? CUSTOM)
+  const [candidateId, setCandidateId] = useState(params.get('candidate') ?? '')
+  const [candidateName, setCandidateName] = useState('')
+  const [candidateCnic, setCandidateCnic] = useState('')
+  const [duration, setDuration] = useState('30')
+  const [rows, setRows] = useState<CategoryRow[]>([{ category_id: '', count: '' }])
+  const [showProblems, setShowProblems] = useState(false)
+  const [created, setCreated] = useState<GeneratedTest | null>(null)
 
-  const { data: profiles = [] } = useQuery<TestProfile[]>({
+  const profiles = useQuery({
     queryKey: ['test-profiles'],
-    queryFn: async () => {
-      const response = await api.get('/test-profiles')
-      return response.data.data
+    queryFn: async () => (await api.get<{ data: TestProfile[] }>('/test-profiles')).data.data,
+  })
+
+  const candidates = useQuery({
+    queryKey: ['candidates', 'picker'],
+    queryFn: async () => (await api.get<Page<CandidateOption>>('/candidates', { params: { per_page: 100 } })).data.data,
+  })
+
+  // A chosen candidate supplies name and CNIC; otherwise the typed values are used.
+  const chosen = candidates.data?.find((c) => String(c.id) === candidateId)
+  const nameValue = chosen ? chosen.name : candidateName
+  const cnicValue = chosen ? chosen.cnic : candidateCnic
+
+  const profile = profiles.data?.find((p) => String(p.id) === profileId)
+  const profileRows: CategoryRow[] = profile
+    ? profile.categories.map((c) => ({ category_id: String(c.category_id), count: String(c.question_count) }))
+    : []
+  const effectiveRows = profile ? profileRows : rows
+  const problems = categoryRowProblems(effectiveRows, categories.data ?? [])
+
+  const generate = useMutation({
+    mutationFn: async () => {
+      const candidate = {
+        candidate_name: nameValue.trim(),
+        candidate_cnic: cnicValue.trim(),
+        candidate_id: candidateId ? Number(candidateId) : undefined,
+      }
+      const payload = profile
+        ? { ...candidate, test_profile_id: profile.id }
+        : {
+            ...candidate,
+            duration_minutes: Number(duration),
+            categories: rows.map((r) => ({ category_id: Number(r.category_id), count: Number(r.count) })),
+          }
+      return (await api.post<{ data: GeneratedTest }>('/tests/generate', payload)).data.data
+    },
+    onSuccess: (test) => {
+      queryClient.invalidateQueries({ queryKey: ['tests'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      setCreated(test)
     },
   })
 
-  const { data: candidatesData } = useQuery({
-    queryKey: ['candidates-list'],
-    queryFn: async () => {
-      const response = await api.get('/candidates', { params: { per_page: 100 } })
-      return response.data.data as CandidateOption[]
-    },
-  })
 
-  const { register, handleSubmit, control, formState: { errors }, setValue } = useForm<TestCreateForm>({
-    resolver: zodResolver(testCreateSchema),
-    defaultValues: {
-      test_profile_id: '',
-      candidate_id: '',
-      candidate_name: '',
-      candidate_cnic: '',
-      duration: '60',
-      category_rows: [{ category_id: '', count: '' }],
-    },
-  })
-
-  const { fields, append, remove, replace } = useFieldArray({
-    control,
-    name: 'category_rows',
-  })
-
-  const categoryRows = useWatch({ control, name: 'category_rows' })
-  const candidateName = useWatch({ control, name: 'candidate_name' })
-  const selectedProfileId = useWatch({ control, name: 'test_profile_id' })
-  const selectedCandidateId = useWatch({ control, name: 'candidate_id' })
-
-  const isProfileMode = Boolean(selectedProfileId)
-
-  const handleProfileChange = (profileId: string) => {
-    setValue('test_profile_id', profileId)
-    const profile = profiles.find((p) => p.id === Number(profileId))
-    if (profile) {
-      setValue('duration', String(profile.duration_minutes))
-      replace(profile.categories.map((cat) => ({
-        category_id: String(cat.category_id),
-        count: String(cat.question_count),
-      })))
-    }
+  const startOver = () => {
+    setCreated(null)
+    setCandidateId('')
+    setCandidateName('')
+    setCandidateCnic('')
+    setShowProblems(false)
+    generate.reset()
   }
 
-  const handleCandidateChange = (candidateId: string) => {
-    setValue('candidate_id', candidateId)
-    const candidate = candidatesData?.find((c) => c.id === Number(candidateId))
-    if (candidate) {
-      setValue('candidate_name', candidate.name)
-      setValue('candidate_cnic', candidate.cnic)
-    }
-  }
-
-  const generateMutation = useMutation({
-    mutationFn: (payload: Record<string, unknown>) => api.post('/tests/generate', payload),
-    onSuccess: (response) => {
-      setGeneratedTestId(response.data.data.test_id)
-      setGeneratedExpiry(response.data.data.expires_at)
-      setSuccessModal(true)
-      setError('')
-    },
-    onError: (err: unknown) => {
-      setError(getErrorMessage(err, 'Failed to generate test'))
-    },
-  })
-
-  const onSubmit = (data: TestCreateForm) => {
-    setError('')
-
-    if (data.test_profile_id) {
-      generateMutation.mutate({
-        test_profile_id: Number(data.test_profile_id),
-        candidate_name: data.candidate_name,
-        candidate_cnic: data.candidate_cnic,
-        candidate_id: data.candidate_id ? Number(data.candidate_id) : undefined,
-      })
-      return
-    }
-
-    const categoriesPayload = data.category_rows
-      .filter((r) => r.category_id && r.count)
-      .map((r) => ({
-        category_id: Number(r.category_id),
-        count: Number(r.count),
-      }))
-
-    if (categoriesPayload.length === 0) {
-      setError('Add at least one category with question count')
-      return
-    }
-
-    generateMutation.mutate({
-      candidate_name: data.candidate_name,
-      candidate_cnic: data.candidate_cnic,
-      candidate_id: data.candidate_id ? Number(data.candidate_id) : undefined,
-      categories: categoriesPayload,
-      duration_minutes: Number(data.duration),
-    })
-  }
-
-  const copyTestId = () => {
-    navigator.clipboard.writeText(generatedTestId)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
-  }
-
-  const availableCategories = (excludeIndex: number) => {
-    const usedIds = categoryRows
-      .filter((_, i) => i !== excludeIndex)
-      .map((r) => r.category_id)
-      .filter(Boolean)
-    const filtered = categories.filter((c) => !usedIds.includes(String(c.id)))
-    return filtered
-  }
+  const errors = fieldErrors(generate.error)
+  const missingCandidate = !nameValue.trim() || !cnicValue.trim()
 
   return (
-    <div>
-      <PageHeader title="Create Test" />
+    <>
+      <PageHeader
+        title="Create test"
+        description="Issue a test to a candidate. They sign in with the Test ID it gives you."
+        back={{ to: '/admin/tests', label: 'Tests' }}
+      />
+      <ErrorAlert error={generate.error && !Object.keys(errors).length ? generate.error : null} />
 
-      <Card className="mt-6">
-        <CardContent>
-          {error && (
-            <div className="mb-4 rounded-lg bg-rose-50 dark:bg-rose-900/20 p-3 text-sm text-rose-700 dark:text-rose-400">{error}</div>
-          )}
-
-          <h2 className="mb-4 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Test Profile
-          </h2>
-          <SearchableSelect
-            name="test_profile_id"
-            placeholder="Select a profile (optional)"
-            value={selectedProfileId}
-            onChange={(val) => handleProfileChange(String(val))}
-            options={[
-              { value: '', label: 'Manual Configuration' },
-              ...profiles.map((p) => ({
-                value: String(p.id),
-                label: `${p.name} (${p.duration_minutes} min, ${p.categories.reduce((s, c) => s + c.question_count, 0)} questions)`,
-                searchTerms: p.name,
-              })),
-            ]}
-          />
-
-          <h2 className="mb-4 mt-6 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Candidate Information
-          </h2>
-          <div className="space-y-4">
-            <SearchableSelect
-              name="candidate_id"
-              placeholder="Select existing candidate (optional)"
-              value={selectedCandidateId}
-              onChange={(val) => handleCandidateChange(String(val))}
-              options={[
-                { value: '', label: 'Enter manually' },
-                ...(candidatesData ?? []).map((c) => ({
-                  value: String(c.id),
-                  label: `${c.name} — ${c.cnic}`,
-                  searchTerms: `${c.name} ${c.cnic}`,
-                })),
-              ]}
-            />
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <Input
-                label="Candidate Name"
-                {...register('candidate_name')}
-                error={errors.candidate_name?.message}
-                placeholder="e.g. Ahmed Ali"
-                readOnly={Boolean(selectedCandidateId)}
-              />
-              <Input
-                label="CNIC"
-                {...register('candidate_cnic')}
-                error={errors.candidate_cnic?.message}
-                placeholder="e.g. 35202-1234567-1"
-                readOnly={Boolean(selectedCandidateId)}
-              />
-            </div>
-          </div>
-
-          {!isProfileMode && (
-            <>
-              <h2 className="mb-4 mt-6 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Test Configuration
-              </h2>
-              <div className="space-y-3">
-                {fields.map((field, index) => (
-                  <div key={field.id} className="flex items-end gap-3">
-                    <div className="flex-1">
-                      <SearchableSelect
-                        name={`category_rows.${index}.category_id`}
-                        label={index === 0 ? 'Category' : undefined}
-                        value={categoryRows[index]?.category_id ?? ''}
-                        onChange={(val) => {
-                          setValue(`category_rows.${index}.category_id`, String(val), { shouldValidate: true })
-                        }}
-                        error={errors.category_rows?.[index]?.category_id?.message}
-                        options={availableCategories(index).map((c) => ({
-                          value: String(c.id),
-                          label: c.name,
-                        }))}
-                        placeholder="Select category"
-                      />
-                    </div>
-                    <div className="w-32">
-                      <Input
-                        label={index === 0 ? 'Questions' : undefined}
-                        type="text"
-                        inputMode="numeric"
-                        {...register(`category_rows.${index}.count`)}
-                        error={errors.category_rows?.[index]?.count?.message}
-                        placeholder="Count"
-                      />
-                    </div>
-                    {fields.length > 1 && (
-                      <Button variant="ghost" size="sm" onClick={() => remove(index)}>
-                        Remove
-                      </Button>
-                    )}
-                  </div>
-                ))}
-              </div>
-
-              <Button variant="ghost" size="sm" className="mt-3" onClick={() => append({ category_id: '', count: '' })}>
-                + Add Category
-              </Button>
-
-              {errors.category_rows?.message && (
-                <p className="mt-1 text-sm text-rose-600">{errors.category_rows.message}</p>
-              )}
-
-              <div className="mt-6">
-                <Input
-                  label="Duration (minutes)"
-                  type="text"
-                  inputMode="numeric"
-                  {...register('duration')}
-                  error={errors.duration?.message}
-                  placeholder="e.g. 60"
-                />
-              </div>
-            </>
-          )}
-
-          {isProfileMode && (
-            <div className="mt-6">
-              <Input
-                label="Duration (minutes)"
-                type="text"
-                inputMode="numeric"
-                {...register('duration')}
-                error={errors.duration?.message}
-                placeholder="e.g. 60"
-                readOnly
-              />
-            </div>
-          )}
-
-          <div className="mt-6 flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => navigate('/admin/tests')}>
-              Cancel
-            </Button>
-            <Button
-              onClick={handleSubmit(onSubmit)}
-              loading={generateMutation.isPending}
-            >
-              Generate Test
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
-      <Modal
-        open={successModal}
-        onClose={() => {
-          setSuccessModal(false)
-          navigate('/admin/tests')
+      <form
+        className="grid max-w-2xl gap-4"
+        onSubmit={(e) => {
+          e.preventDefault()
+          setShowProblems(true)
+          if (!problems.length && !missingCandidate) generate.mutate()
         }}
-        title="Test Generated"
       >
-        <div className="space-y-4">
-          <div className="rounded-lg bg-emerald-50 dark:bg-emerald-900/20 p-4 text-center">
-            <CheckCircle className="mx-auto h-7 w-7 text-emerald-600 mb-2" />
-            <p className="text-sm text-slate-500 dark:text-slate-400">Candidate</p>
-            <p className="font-semibold text-slate-900 dark:text-slate-100">{candidateName}</p>
-          </div>
-          <div className="rounded-lg bg-primary-50 dark:bg-primary-900/20 p-4 text-center">
-            <p className="text-sm text-slate-500 dark:text-slate-400">Test ID</p>
-            <p className="text-2xl font-bold tracking-wider text-primary-700 dark:text-primary-400">
-              {generatedTestId}
-            </p>
-          </div>
-          <div className="text-center text-sm text-slate-500 dark:text-slate-400">
-            Valid until: {formatTime(generatedExpiry)}
-          </div>
-          <div className="flex gap-2">
-            <Button
-              variant="secondary"
-              className="flex-1"
-              onClick={copyTestId}
-              icon={copied ? <CheckCircle className="h-4 w-4" /> : <ClipboardCopy className="h-4 w-4" />}
-            >
-              {copied ? 'Copied!' : 'Copy Test ID'}
-            </Button>
-            <Button
-              className="flex-1"
-              onClick={() => {
-                setSuccessModal(false)
-                navigate('/admin/tests')
-              }}
-            >
-              Done
-            </Button>
-          </div>
+        <Card>
+          <CardHeader>
+            <CardTitle>Candidate</CardTitle>
+            <CardDescription>Pick someone from Candidates, or type the details for a one-off test.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="candidate">Existing candidate</FieldLabel>
+                <SearchableSelect
+                  id="candidate"
+                  items={(candidates.data ?? []).map((c) => ({ value: String(c.id), label: `${c.name} — ${c.cnic}` }))}
+                  value={candidateId}
+                  onChange={setCandidateId}
+                  placeholder="Search by name or CNIC…"
+                />
+                <FieldDescription>
+                  Not listed? <Link to="/admin/candidates/new" className="underline hover:text-foreground">Add them</Link> to keep their history, or fill in below.
+                </FieldDescription>
+              </Field>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field data-invalid={Boolean(errors.candidate_name) || (showProblems && !nameValue.trim())}>
+                  <FieldLabel htmlFor="candidate_name">Name</FieldLabel>
+                  <Input id="candidate_name" placeholder="e.g. Ahmed Ali" value={nameValue} readOnly={Boolean(chosen)} onChange={(e) => setCandidateName(e.target.value)} />
+                  {errors.candidate_name && <FieldError>{errors.candidate_name[0]}</FieldError>}
+                </Field>
+                <Field data-invalid={Boolean(errors.candidate_cnic) || (showProblems && !cnicValue.trim())}>
+                  <FieldLabel htmlFor="candidate_cnic">CNIC</FieldLabel>
+                  <Input id="candidate_cnic" placeholder="35202-1234567-1" maxLength={15} value={cnicValue} readOnly={Boolean(chosen)} onChange={(e) => setCandidateCnic(formatCnic(e.target.value))} />
+                  {errors.candidate_cnic && <FieldError>{errors.candidate_cnic[0]}</FieldError>}
+                </Field>
+              </div>
+              {showProblems && missingCandidate && <FieldError>Enter the candidate's name and CNIC.</FieldError>}
+            </FieldGroup>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Questions and time</CardTitle>
+            <CardDescription>Use a profile, or choose categories for this test only.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <FieldGroup>
+              <div className="grid gap-4 sm:grid-cols-[1fr_10rem]">
+                <Field>
+                  <FieldLabel htmlFor="profile">Profile</FieldLabel>
+                  <NativeSelect id="profile" className="w-full" value={profileId} onChange={(e) => setProfileId(e.target.value)}>
+                    <NativeSelectOption value={CUSTOM}>Custom — choose categories below</NativeSelectOption>
+                    {(profiles.data ?? []).map((p) => (
+                      <NativeSelectOption key={p.id} value={String(p.id)}>
+                        {p.name} ({p.categories.reduce((s, c) => s + c.question_count, 0)} questions, {p.duration_minutes} min)
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="duration">Duration (minutes)</FieldLabel>
+                  <Input
+                    id="duration"
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={profile ? String(profile.duration_minutes) : duration}
+                    readOnly={Boolean(profile)}
+                    onChange={(e) => setDuration(e.target.value)}
+                  />
+                </Field>
+              </div>
+              <CategoryRowsEditor rows={effectiveRows} onChange={setRows} categories={categories.data ?? []} disabled={Boolean(profile)} />
+              {profile && (
+                <FieldDescription>
+                  From the profile. To change it, <Link to={`/admin/profiles/${profile.id}/edit`} className="underline hover:text-foreground">edit the profile</Link> or switch to Custom.
+                </FieldDescription>
+              )}
+              {(showProblems || profile) && problems.length > 0 && (
+                <ul className="list-disc space-y-0.5 pl-5 text-xs text-destructive">
+                  {problems.map((p) => (
+                    <li key={p}>{p}</li>
+                  ))}
+                </ul>
+              )}
+            </FieldGroup>
+          </CardContent>
+        </Card>
+
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={() => navigate('/admin/tests')}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={generate.isPending || (Boolean(profile) && problems.length > 0)}>
+            {generate.isPending && <Spinner />} Generate test
+          </Button>
         </div>
-      </Modal>
-    </div>
+      </form>
+
+      <Dialog open={created !== null} onOpenChange={(open) => !open && navigate('/admin/tests')}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <CheckCircleIcon className="size-5 text-emerald-600 dark:text-emerald-400" weight="fill" /> Test created
+            </DialogTitle>
+            <DialogDescription>Give {created?.candidate_name} this Test ID. They enter it at the candidate portal.</DialogDescription>
+          </DialogHeader>
+          {created && (
+            <div className="grid gap-3">
+              <div className="flex items-center justify-center gap-2 rounded-lg border bg-muted/40 py-4">
+                <span className="font-mono text-2xl font-semibold tracking-widest">{created.test_id}</span>
+                <CopyButton value={created.test_id} label="Copy test ID" />
+              </div>
+              <dl className="grid grid-cols-2 gap-2 text-sm">
+                <div>
+                  <dt className="text-xs text-muted-foreground">Must be started by</dt>
+                  <dd className="font-medium">{formatDateTime(created.expires_at)}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-muted-foreground">Once started</dt>
+                  <dd className="font-medium">{created.duration_minutes} minutes</dd>
+                </div>
+              </dl>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={startOver}>
+              Create another
+            </Button>
+            <Button onClick={() => navigate('/admin/tests')}>Done</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   )
 }

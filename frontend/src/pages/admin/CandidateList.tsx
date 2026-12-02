@@ -1,19 +1,24 @@
-import { useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Users, Plus, Trash2, Eye } from 'lucide-react'
-import api from '@/services/api'
-import Button from '@/components/ui/Button'
-import Input from '@/components/ui/Input'
-import Card, { CardContent } from '@/components/ui/Card'
-import Table, { TableRow, TableCell } from '@/components/ui/Table'
-import Pagination from '@/components/ui/Pagination'
-import Skeleton from '@/components/ui/Skeleton'
-import EmptyState from '@/components/ui/EmptyState'
-import PageHeader from '@/components/ui/PageHeader'
-import { useToast } from '@/context/useToast'
+import { useMemo, useState } from 'react'
+import { Link, useNavigate } from 'react-router'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { DotsThreeIcon, FileTextIcon, MagnifyingGlassIcon, PencilSimpleIcon, PlusIcon, TrashIcon } from '@phosphor-icons/react'
+
+import { PageHeader } from '@/components/app/app-layout'
+import { ConfirmDialog } from '@/components/app/confirm-dialog'
+import { DataTable } from '@/components/app/data-table'
+import { columnHelper } from '@/components/app/data-table-columns'
+import { ErrorAlert, Loading } from '@/components/app/shared'
+import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Input } from '@/components/ui/input'
 import { useDebounce } from '@/hooks/useDebounce'
-import { getErrorMessage } from '@/lib/errors'
+import { useListParams } from '@/hooks/use-list-params'
+import { useServerTable } from '@/hooks/use-server-table'
+import { errorMessage } from '@/lib/errors'
+import { toast } from '@/lib/toast'
+import type { Page } from '@/lib/types'
+import { formatMarks } from '@/lib/utils'
+import api from '@/services/api'
 
 interface Candidate {
   id: number
@@ -26,164 +31,160 @@ interface Candidate {
   tests_count: number
 }
 
+const helper = columnHelper<Candidate>()
+
 export default function CandidateList() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const { success, error: toastError } = useToast()
-  const [searchParams, setSearchParams] = useSearchParams()
-  const [search, setSearch] = useState(searchParams.get('search') || '')
-  const debouncedSearch = useDebounce(search, 300)
-  const [page, setPage] = useState(() => Number(searchParams.get('page')) || 1)
+  const [deleting, setDeleting] = useState<Candidate | null>(null)
+  const { filters, page, perPage, setFilter, setPage, hasFilters } = useListParams(['search'] as const)
+  const search = useDebounce(filters.search, 300)
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['candidates', page, debouncedSearch],
-    queryFn: async () => {
-      const params: Record<string, string | number> = { page }
-      if (debouncedSearch) params.search = debouncedSearch
-      const response = await api.get('/candidates', { params })
-      return { data: response.data.data, totalPages: response.data.meta.last_page }
-    },
+  const query = useQuery({
+    queryKey: ['candidates', page, perPage, search],
+    queryFn: async () =>
+      (await api.get<Page<Candidate>>('/candidates', { params: { page, per_page: perPage, search: search || undefined } })).data,
+    placeholderData: keepPreviousData,
   })
 
-  const deleteMutation = useMutation({
+  const remove = useMutation({
     mutationFn: (id: number) => api.delete(`/candidates/${id}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['candidates'] })
-      success('Candidate deleted.')
+      toast.success('Candidate deleted')
     },
-    onError: (err) => toastError(getErrorMessage(err)),
+    onError: (e) => toast.error(errorMessage(e)),
   })
 
-  const candidates = data?.data ?? []
-  const totalPages = data?.totalPages ?? 1
+  const columns = useMemo(
+    () =>
+      helper.columns([
+        helper.accessor('name', {
+          header: 'Name',
+          meta: { mobile: 'title' },
+          cell: (info) => (
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate font-medium">{info.getValue()}</span>
+              {info.row.original.cv_path && (
+                <span title="CV on file">
+                  <FileTextIcon className="size-3.5 text-muted-foreground" />
+                </span>
+              )}
+            </div>
+          ),
+        }),
+        helper.accessor('cnic', {
+          header: 'CNIC',
+          meta: { mobile: 'subtitle' },
+          cell: (info) => <span className="font-mono text-xs">{info.getValue()}</span>,
+        }),
+        helper.accessor('email', {
+          header: 'Contact',
+          cell: (info) => {
+            const c = info.row.original
+            if (!c.email && !c.phone) return <span className="text-muted-foreground">—</span>
+            return (
+              <div className="min-w-0">
+                {c.email && <div className="truncate">{c.email}</div>}
+                {c.phone && <div className="text-xs text-muted-foreground">{c.phone}</div>}
+              </div>
+            )
+          },
+        }),
+        helper.accessor('tests_count', {
+          header: 'Tests',
+          meta: { align: 'right' },
+          cell: (info) => <span className="tabular-nums">{info.getValue()}</span>,
+        }),
+        helper.accessor('excel_score', {
+          header: 'Excel score',
+          meta: { align: 'right' },
+          cell: (info) =>
+            info.getValue() !== null ? (
+              <span className="tabular-nums">{formatMarks(info.getValue())} / 20</span>
+            ) : (
+              <span className="text-muted-foreground">—</span>
+            ),
+        }),
+        helper.display({
+          id: 'actions',
+          meta: { align: 'right', mobile: 'hide', className: 'w-10' },
+          cell: ({ row }) => (
+            <div onClick={(e) => e.stopPropagation()}>
+              <DropdownMenu>
+                <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`Actions for ${row.original.name}`} />}>
+                  <DotsThreeIcon weight="bold" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onClick={() => navigate(`/admin/candidates/${row.original.id}/edit`)}>
+                    <PencilSimpleIcon /> Edit
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem variant="destructive" onClick={() => setDeleting(row.original)}>
+                    <TrashIcon /> Delete
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          ),
+        }),
+      ]),
+    [navigate],
+  )
+
+  const rows = useMemo(() => query.data?.data ?? [], [query.data])
+  const table = useServerTable({
+    columns,
+    data: rows,
+    total: query.data?.meta.total ?? 0,
+    page,
+    perPage,
+    onPageChange: setPage,
+    getRowId: (c) => String(c.id),
+  })
 
   return (
-    <div>
-      <PageHeader
-        title="Candidates"
-        description="Manage candidate profiles and CVs."
-        action={
-          <Button onClick={() => navigate('/admin/candidates/new')} icon={<Plus className="h-4 w-4" />}>
-            Add Candidate
-          </Button>
-        }
+    <>
+      <PageHeader title="Candidates" description="People you assess. Open a candidate to see their tests, CV and Excel score.">
+        <Button size="sm" nativeButton={false} render={<Link to="/admin/candidates/new" />}>
+          <PlusIcon /> Add candidate
+        </Button>
+      </PageHeader>
+
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div className="relative w-full sm:w-80">
+          <MagnifyingGlassIcon className="absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            className="pl-7"
+            placeholder="Name, CNIC or email"
+            aria-label="Search candidates"
+            value={filters.search}
+            onChange={(e) => setFilter('search', e.target.value)}
+          />
+        </div>
+      </div>
+
+      <ErrorAlert error={query.error} />
+      {query.isPending ? (
+        <Loading />
+      ) : (
+        <DataTable
+          table={table}
+          total={query.data?.meta.total}
+          onRowClick={(c) => navigate(`/admin/candidates/${c.id}`)}
+          emptyMessage={hasFilters ? 'No candidate matches the search.' : 'No candidates yet — add one with “Add candidate”.'}
+        />
+      )}
+
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(open) => !open && setDeleting(null)}
+        title={`Delete ${deleting?.name ?? 'candidate'}?`}
+        description="Their CV is deleted too. Tests already issued keep the candidate's name and CNIC. This cannot be undone."
+        confirmLabel="Delete"
+        destructive
+        onConfirm={() => deleting && remove.mutate(deleting.id)}
       />
-
-      <Card className="mt-6">
-        <CardContent>
-          <div className="mb-4">
-            <Input
-              placeholder="Search by name, CNIC, or email..."
-              value={search}
-              onChange={(e) => { setSearch(e.target.value); setPage(1) }}
-            />
-          </div>
-
-          {isLoading ? (
-            <div className="space-y-3 p-4">
-              {[...Array(5)].map((_, i) => (
-                <div key={i} className="flex gap-4">
-                  <Skeleton className="h-4 w-1/5" />
-                  <Skeleton className="h-4 w-1/6" />
-                  <Skeleton className="h-4 w-1/6" />
-                  <Skeleton className="h-4 w-1/6" />
-                  <Skeleton className="h-4 w-1/6" />
-                </div>
-              ))}
-            </div>
-          ) : candidates.length === 0 ? (
-            <EmptyState
-              icon={Users}
-              message="No candidates"
-              description="Add candidates to track their test history."
-              action={
-                <Button onClick={() => navigate('/admin/candidates/new')} size="sm">
-                  Add Candidate
-                </Button>
-              }
-            />
-          ) : (
-            <>
-              <Table
-                columns={[
-                  { key: 'name', header: 'Name' },
-                  { key: 'cnic', header: 'CNIC' },
-                  { key: 'contact', header: 'Contact' },
-                  { key: 'tests', header: 'Tests' },
-                  { key: 'excel', header: 'Excel Score' },
-                  { key: 'actions', header: '' },
-                ]}
-              >
-                {candidates.map((c: Candidate) => (
-                  <TableRow key={c.id}>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        <div className="flex h-8 w-8 items-center justify-center rounded-full bg-primary-100 text-sm font-medium text-primary-700 dark:bg-primary-900/30 dark:text-primary-400">
-                          {c.name.charAt(0).toUpperCase()}
-                        </div>
-                        <span className="font-medium text-slate-900 dark:text-slate-100">{c.name}</span>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <span className="font-mono text-sm">{c.cnic}</span>
-                    </TableCell>
-                    <TableCell>
-                      {c.email && <p className="text-sm">{c.email}</p>}
-                      {c.phone && <p className="text-xs text-slate-500">{c.phone}</p>}
-                      {!c.email && !c.phone && <span className="text-slate-400">—</span>}
-                    </TableCell>
-                    <TableCell>
-                      <span className="font-medium">{c.tests_count}</span>
-                    </TableCell>
-                    <TableCell>
-                      {c.excel_score !== null ? (
-                        <span className="font-medium text-emerald-600 dark:text-emerald-400">{c.excel_score} / 20</span>
-                      ) : (
-                        <span className="text-slate-400">—</span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-1">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => navigate(`/admin/candidates/${c.id}`)}
-                          icon={<Eye className="h-4 w-4" />}
-                        >
-                          View
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => navigate(`/admin/candidates/${c.id}/edit`)}
-                        >
-                          Edit
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => {
-                            if (confirm('Delete this candidate?')) {
-                              deleteMutation.mutate(c.id)
-                            }
-                          }}
-                          className="text-rose-600 hover:text-rose-700 dark:text-rose-400"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </Table>
-              <Pagination page={page} totalPages={totalPages} onPageChange={(p) => {
-                setPage(p)
-                setSearchParams((prev) => { prev.set('page', String(p)); return prev })
-              }} />
-            </>
-          )}
-        </CardContent>
-      </Card>
-    </div>
+    </>
   )
 }

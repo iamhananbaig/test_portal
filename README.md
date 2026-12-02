@@ -10,7 +10,8 @@ Hiring assessment portal for admin-managed candidate testing. Administrators cre
 | Frontend | React 19, TypeScript 6, Vite 8 |
 | Styling | Tailwind CSS v4 |
 | Auth | JWT (`tymon/jwt-auth`) |
-| Icons | lucide-react |
+| Icons | @phosphor-icons/react |
+| UI components | shadcn/ui on @base-ui/react (same house style as ifrs16) |
 | Forms | react-hook-form + zod |
 | Data fetching | @tanstack/react-query + axios |
 | Testing | Pest PHP 5 (backend), oxlint (frontend) |

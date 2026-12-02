@@ -1,13 +1,18 @@
-import { useParams, useNavigate } from 'react-router'
+import { useState } from 'react'
+import { Link, useParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft } from 'lucide-react'
+import { CheckIcon, PencilLineIcon, XIcon } from '@phosphor-icons/react'
+
+import { PageHeader } from '@/components/app/app-layout'
+import { ZoomableImage } from '@/components/app/image-lightbox'
+import { Score } from '@/components/app/score'
+import { ErrorAlert, Loading, Stat, StatusBadge } from '@/components/app/shared'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Progress } from '@/components/ui/progress'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { cn, formatDateTime, formatMarks, percent } from '@/lib/utils'
 import api from '@/services/api'
-import Button from '@/components/ui/Button'
-import Card, { CardContent, CardHeader } from '@/components/ui/Card'
-import Skeleton from '@/components/ui/Skeleton'
-import StatusBadge from '@/components/ui/StatusBadge'
-import PageHeader from '@/components/ui/PageHeader'
-import { formatDateTime } from '@/utils/dates'
 
 interface TestInfo {
   id: number
@@ -17,7 +22,6 @@ interface TestInfo {
   duration_minutes: number
   total_marks: number
   status: string
-  created_at: string
   started_at: string | null
   submitted_at: string | null
   submission_method: string | null
@@ -27,6 +31,7 @@ interface ResultInfo {
   mcq_marks: number
   descriptive_marks: number
   total_obtained: number
+  is_finalized: boolean
 }
 
 interface CategoryBreakdown {
@@ -47,7 +52,7 @@ interface Question {
   question_id: number
   text: string
   image_path: string | null
-  type: string
+  type: 'mcq' | 'descriptive'
   marks: number
   category: string
   display_order: number
@@ -58,306 +63,206 @@ interface Question {
   awarded_marks: number | null
 }
 
-function formatStatusLabel(status: string): string {
-  return status
-    .replace(/_/g, ' ')
-    .replace(/\b\w/g, (l) => l.toUpperCase())
+interface ResultResponse {
+  test: TestInfo
+  result: ResultInfo | null
+  category_breakdown: CategoryBreakdown[]
+  questions: Question[]
+}
+
+type Filter = 'all' | 'wrong' | 'unanswered' | 'descriptive'
+
+type Outcome = 'correct' | 'wrong' | 'unanswered' | 'descriptive'
+
+function outcome(q: Question): Outcome {
+  if (q.type === 'descriptive') return 'descriptive'
+  if (q.selected_option_id === null) return 'unanswered'
+  return q.options.find((o) => o.id === q.selected_option_id)?.is_correct ? 'correct' : 'wrong'
+}
+
+/** "1h 05m" between two timestamps. */
+function elapsed(from: string | null, to: string | null): string {
+  if (!from || !to) return '—'
+  const mins = Math.max(0, Math.round((new Date(to).getTime() - new Date(from).getTime()) / 60000))
+  return mins >= 60 ? `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, '0')}m` : `${mins} min`
 }
 
 export default function ResultDetail() {
   const { id } = useParams<{ id: string }>()
-  const navigate = useNavigate()
+  const [filter, setFilter] = useState<Filter>('all')
 
-  const { data, isLoading } = useQuery({
+  const query = useQuery({
     queryKey: ['result', id],
-    queryFn: async () => {
-      const response = await api.get(`/results/${id}`)
-      return response.data
-    },
+    queryFn: async () => (await api.get<ResultResponse>(`/results/${id}`)).data,
   })
 
-  const testInfo = data?.test as TestInfo | undefined
-  const result = data?.result as ResultInfo | undefined
-  const categoryBreakdown = (data?.category_breakdown ?? []) as CategoryBreakdown[]
-  const questions = (data?.questions ?? []) as Question[]
+  if (query.isPending) return <Loading />
+  if (!query.data) return <ErrorAlert error={query.error} />
 
-  if (isLoading) {
-    return (
-      <div className="py-12 px-6 space-y-6">
-        <Skeleton className="h-8 w-64" />
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {[...Array(3)].map((_, i) => (
-            <div key={i} className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-5 space-y-3">
-              <Skeleton className="h-3 w-24" />
-              <Skeleton className="h-4 w-full" />
-              <Skeleton className="h-4 w-2/3" />
-            </div>
-          ))}
-        </div>
-        <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-5 space-y-3">
-          <Skeleton className="h-4 w-32" />
-          {[...Array(5)].map((_, i) => (
-            <div key={i} className="flex gap-4">
-              <Skeleton className="h-4 w-1/4" />
-              <Skeleton className="h-4 w-1/6" />
-              <Skeleton className="h-4 w-1/4" />
-              <Skeleton className="h-4 w-1/6" />
-              <Skeleton className="h-4 w-1/6" />
-              <Skeleton className="h-4 w-1/6" />
-            </div>
-          ))}
-        </div>
-      </div>
-    )
-  }
-
-  if (!testInfo) {
-    return <p className="py-8 text-center text-slate-500 dark:text-slate-400">Result not found.</p>
-  }
-
-  const percentage =
-    result && testInfo.total_marks > 0
-      ? ((result.total_obtained / testInfo.total_marks) * 100).toFixed(1)
-      : '0'
+  const { test, result, category_breakdown: categories, questions } = query.data
+  const outcomes = questions.map(outcome)
+  const count = (o: Outcome) => outcomes.filter((x) => x === o).length
+  const mcqTotal = questions.filter((q) => q.type === 'mcq').length
+  const shown = questions.filter((q, i) =>
+    filter === 'all' ? true : filter === 'wrong' ? outcomes[i] === 'wrong' : filter === 'unanswered' ? outcomes[i] === 'unanswered' : q.type === 'descriptive',
+  )
+  const pending = test.status === 'pending_review'
 
   return (
-    <div>
+    <>
       <PageHeader
-        title={`Result: ${testInfo.test_id}`}
-        description={`${testInfo.candidate_name} — ${testInfo.candidate_cnic}`}
-        action={
-          <Button
-            variant="secondary"
-            onClick={() => navigate('/admin/results')}
-            icon={<ArrowLeft className="h-4 w-4" />}
-          >
-            Back to Results
-          </Button>
+        title={test.candidate_name}
+        description={
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="font-mono">{test.test_id}</span>
+            <span>· {test.candidate_cnic}</span>
+            <StatusBadge status={test.status} />
+          </span>
         }
-      />
+        back={{ to: '/admin/results', label: 'Results' }}
+      >
+        {pending && (
+          <Button size="sm" nativeButton={false} render={<Link to={`/admin/marking/${test.id}`} />}>
+            <PencilLineIcon /> Mark descriptive answers
+          </Button>
+        )}
+      </PageHeader>
 
-      <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Card>
-          <CardHeader>
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Candidate Info
-            </h2>
-          </CardHeader>
-          <CardContent>
-            <dl className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <dt className="text-slate-500 dark:text-slate-400">Name</dt>
-                <dd className="font-medium text-slate-900 dark:text-slate-100">{testInfo.candidate_name}</dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-slate-500 dark:text-slate-400">CNIC</dt>
-                <dd className="font-medium text-slate-900 dark:text-slate-100">{testInfo.candidate_cnic}</dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-slate-500 dark:text-slate-400">Duration</dt>
-                <dd className="font-medium text-slate-900 dark:text-slate-100">{testInfo.duration_minutes} min</dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-slate-500 dark:text-slate-400">Status</dt>
-                <dd>
-                  <StatusBadge status={testInfo.status} />
-                </dd>
-              </div>
-            </dl>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Timestamps
-            </h2>
-          </CardHeader>
-          <CardContent>
-            <dl className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <dt className="text-slate-500 dark:text-slate-400">Created</dt>
-                <dd className="font-medium text-slate-900 dark:text-slate-100">
-                  {formatDateTime(testInfo.created_at)}
-                </dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-slate-500 dark:text-slate-400">Started</dt>
-                <dd className="font-medium text-slate-900 dark:text-slate-100">
-                  {testInfo.started_at ? formatDateTime(testInfo.started_at) : '—'}
-                </dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-slate-500 dark:text-slate-400">Submitted</dt>
-                <dd className="font-medium text-slate-900 dark:text-slate-100">
-                  {testInfo.submitted_at ? formatDateTime(testInfo.submitted_at) : '—'}
-                </dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-slate-500 dark:text-slate-400">Method</dt>
-                <dd className="font-medium text-slate-900 dark:text-slate-100">
-                  {testInfo.submission_method
-                    ? formatStatusLabel(testInfo.submission_method)
-                    : '—'}
-                </dd>
-              </div>
-            </dl>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Score
-            </h2>
-          </CardHeader>
-          <CardContent>
-            {result ? (
-              <div className="text-center">
-                <p className="text-3xl font-bold text-slate-900 dark:text-slate-100">
-                  {result.total_obtained}
-                  <span className="text-base font-normal text-slate-400 dark:text-slate-500">
-                    {' '}
-                    / {testInfo.total_marks}
-                  </span>
-                </p>
-                <p className="mt-1 text-xl font-semibold text-primary-600">{percentage}%</p>
-                <div className="mt-3 space-y-1 text-sm">
-                  <p className="text-slate-500 dark:text-slate-400">MCQ: {result.mcq_marks}</p>
-                  <p className="text-slate-500 dark:text-slate-400">Descriptive: {result.descriptive_marks}</p>
-                </div>
-              </div>
-            ) : (
-              <p className="py-4 text-center text-slate-500 dark:text-slate-400">No result yet</p>
-            )}
-          </CardContent>
-        </Card>
+      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <Stat
+          label={pending ? 'Score so far' : 'Score'}
+          value={<Score obtained={result?.total_obtained ?? null} total={test.total_marks} />}
+          tone={pending ? 'warning' : undefined}
+          hint={pending ? 'Descriptive answers not yet marked' : undefined}
+        />
+        <Stat label="MCQ" value={`${formatMarks(result?.mcq_marks)} marks`} hint={`${count('correct')} of ${mcqTotal} correct`} />
+        <Stat label="Descriptive" value={`${formatMarks(result?.descriptive_marks)} marks`} hint={`${count('descriptive')} question${count('descriptive') === 1 ? '' : 's'}`} />
+        <Stat label="Time taken" value={elapsed(test.started_at, test.submitted_at)} hint={`of ${test.duration_minutes} min allowed`} />
+        <Stat
+          label="Submitted"
+          value={test.submission_method === 'auto' ? 'When time ran out' : 'By the candidate'}
+          hint={formatDateTime(test.submitted_at)}
+        />
       </div>
 
-      {categoryBreakdown.length > 0 && (
-        <Card className="mt-6">
+      {categories.length > 0 && (
+        <Card className="mb-4">
           <CardHeader>
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Category Breakdown</h2>
+            <CardTitle>By category</CardTitle>
           </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-              {categoryBreakdown.map((cat) => (
-                <div key={cat.category} className="rounded-lg border border-slate-100 dark:border-slate-700 p-4">
-                  <p className="text-sm font-medium text-slate-500 dark:text-slate-400">{cat.category}</p>
-                  <p className="mt-1 text-xl font-bold text-slate-900 dark:text-slate-100">
-                    {cat.obtained_marks}
-                    <span className="text-sm font-normal text-slate-400 dark:text-slate-500"> / {cat.total_marks}</span>
-                  </p>
+          <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {categories.map((c) => {
+              const pct = percent(c.obtained_marks, c.total_marks) ?? 0
+              return (
+                <div key={c.category}>
+                  <div className="mb-1 flex justify-between text-sm">
+                    <span className="font-medium">{c.category}</span>
+                    <span className="text-muted-foreground tabular-nums">
+                      {formatMarks(c.obtained_marks)} / {formatMarks(c.total_marks)} · {pct}%
+                    </span>
+                  </div>
+                  <Progress value={pct} />
                 </div>
-              ))}
-            </div>
+              )
+            })}
           </CardContent>
         </Card>
       )}
 
-      <Card className="mt-6">
-        <CardHeader>
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Questions ({questions.length})</h2>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-4">
-            {questions.map((question) => (
-              <div key={question.question_id} className="rounded-lg border border-slate-100 dark:border-slate-700 p-4">
-                <div className="flex items-start justify-between">
-                  <div className="flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-medium text-slate-500 dark:text-slate-400">
-                        Q{question.display_order}
-                      </span>
-                      <span className="inline-flex items-center rounded-full bg-slate-100 dark:bg-slate-700 px-2 py-0.5 text-xs font-medium text-slate-600 dark:text-slate-300">
-                        {question.category}
-                      </span>
-                      <span className="text-xs text-slate-400 dark:text-slate-500">
-                        {question.type === 'mcq' ? 'MCQ' : 'Descriptive'}
-                      </span>
-                    </div>
-                    <p className="mt-2 text-slate-900 dark:text-slate-100">{question.text}</p>
-                    {question.image_path && (
-                      <img
-                        src={`/storage/${question.image_path}`}
-                        alt="Question"
-                        className="mt-2 max-h-48 rounded-lg border border-slate-200 dark:border-slate-700"
-                      />
-                    )}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold">Answers</h2>
+        <Tabs value={filter} onValueChange={(v) => setFilter(v as Filter)}>
+          <TabsList>
+            <TabsTrigger value="all">All {questions.length}</TabsTrigger>
+            <TabsTrigger value="wrong">Wrong {count('wrong')}</TabsTrigger>
+            <TabsTrigger value="unanswered">Unanswered {count('unanswered')}</TabsTrigger>
+            <TabsTrigger value="descriptive">Descriptive {count('descriptive')}</TabsTrigger>
+          </TabsList>
+        </Tabs>
+      </div>
 
-                    {question.type === 'mcq' && question.options.length > 0 && (
-                      <div className="mt-3 space-y-2">
-                        {question.options.map((option) => {
-                          const isSelected = option.id === question.selected_option_id
-                          const isCorrect = option.is_correct
-                          return (
-                            <div
-                              key={option.id}
-                              className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm ${
-                                isSelected && isCorrect
-                                  ? 'bg-emerald-50 dark:bg-emerald-900/20 text-emerald-800 dark:text-emerald-300'
-                                  : isSelected && !isCorrect
-                                    ? 'bg-rose-50 dark:bg-rose-900/20 text-rose-800 dark:text-rose-300'
-                                    : isCorrect
-                                      ? 'bg-emerald-50 dark:bg-emerald-900/20 text-emerald-800 dark:text-emerald-300'
-                                      : 'bg-slate-50 dark:bg-slate-700/50 text-slate-600 dark:text-slate-300'
-                              }`}
-                            >
-                              <span className="font-medium">{option.label}.</span>
-                              <span>{option.text}</span>
-                              {option.image_path && (
-                                <img
-                                  src={`/storage/${option.image_path}`}
-                                  alt={`Option ${option.label}`}
-                                  className="ml-2 max-h-12 rounded"
-                                />
-                              )}
-                              {isSelected && (
-                                <span className="ml-auto text-xs font-medium">Selected</span>
-                              )}
-                              {isCorrect && (
-                                <span className="ml-auto text-xs font-medium">Correct</span>
-                              )}
-                            </div>
-                          )
-                        })}
-                      </div>
-                    )}
-
-                    {question.type === 'descriptive' && (
-                      <div className="mt-3 rounded-lg bg-slate-50 dark:bg-slate-700/50 p-3">
-                        <p className="text-sm font-medium text-slate-600 dark:text-slate-300">Answer:</p>
-                        {question.descriptive_answer && (
-                          <p className="mt-1 whitespace-pre-wrap text-slate-900 dark:text-slate-100">
-                            {question.descriptive_answer}
-                          </p>
-                        )}
-                        {question.answer_image_path && (
-                          <img
-                            src={`/storage/${question.answer_image_path}`}
-                            alt="Answer attachment"
-                            className="mt-2 max-h-48 rounded-lg border border-slate-200 dark:border-slate-700"
-                          />
-                        )}
-                        {!question.descriptive_answer && !question.answer_image_path && (
-                          <p className="mt-1 text-slate-500 dark:text-slate-400">No answer submitted</p>
-                        )}
-                      </div>
-                    )}
+      <div className="grid max-w-4xl gap-3">
+        {shown.length === 0 && <p className="rounded-lg border py-8 text-center text-sm text-muted-foreground">Nothing here.</p>}
+        {shown.map((q) => {
+          const o = outcome(q)
+          const n = questions.indexOf(q) + 1
+          return (
+            <Card key={q.question_id} size="sm">
+              <CardContent className="grid gap-2">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="text-xs text-muted-foreground">
+                    Q{n} · {q.category}
                   </div>
-                  <div className="ml-4 text-right">
-                    <p className="text-sm text-slate-400 dark:text-slate-500">Marks</p>
-                    <p className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-                      {question.awarded_marks !== null ? question.awarded_marks : '—'}
-                      <span className="text-sm font-normal text-slate-400 dark:text-slate-500"> / {question.marks}</span>
-                    </p>
-                  </div>
+                  <OutcomeLabel outcome={o} awarded={q.awarded_marks} max={q.marks} />
                 </div>
-              </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-    </div>
+                <p className="text-sm whitespace-pre-wrap">{q.text}</p>
+                {q.image_path && <ZoomableImage src={`/storage/${q.image_path}`} alt="Question image" className="max-h-48" />}
+
+                {q.type === 'mcq' ? (
+                  <ul className="grid gap-1">
+                    {q.options.map((opt) => {
+                      const selected = opt.id === q.selected_option_id
+                      return (
+                        <li
+                          key={opt.id}
+                          className={cn(
+                            'flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-sm',
+                            opt.is_correct && 'border-emerald-500/40 bg-emerald-500/10',
+                            selected && !opt.is_correct && 'border-destructive/40 bg-destructive/10',
+                          )}
+                        >
+                          <span className="w-4 font-medium text-muted-foreground">{opt.label}</span>
+                          <span className="flex-1">{opt.text}</span>
+                          {opt.image_path && <ZoomableImage src={`/storage/${opt.image_path}`} alt={`Option ${opt.label}`} className="max-h-10" />}
+                          {selected && <span className="text-xs font-medium">Candidate's answer</span>}
+                          {opt.is_correct && <CheckIcon className="size-4 text-emerald-600 dark:text-emerald-400" weight="bold" />}
+                          {selected && !opt.is_correct && <XIcon className="size-4 text-destructive" weight="bold" />}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                ) : (
+                  <div className="rounded-md border bg-muted/40 p-3">
+                    {q.descriptive_answer || q.answer_image_path ? (
+                      <>
+                        {q.descriptive_answer && <p className="text-sm whitespace-pre-wrap">{q.descriptive_answer}</p>}
+                        {q.answer_image_path && <ZoomableImage src={`/storage/${q.answer_image_path}`} alt="Answer attachment" className="mt-2 max-h-48" />}
+                      </>
+                    ) : (
+                      <p className="text-sm text-muted-foreground italic">No answer given.</p>
+                    )}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )
+        })}
+      </div>
+    </>
+  )
+}
+
+function OutcomeLabel({ outcome, awarded, max }: { outcome: Outcome; awarded: number | null; max: number }) {
+  const marks = (
+    <span className="tabular-nums">
+      {awarded === null ? '—' : formatMarks(awarded)} / {formatMarks(max)}
+    </span>
+  )
+  const styles: Record<Outcome, string> = {
+    correct: 'text-emerald-700 dark:text-emerald-400',
+    wrong: 'text-destructive',
+    unanswered: 'text-muted-foreground',
+    descriptive: awarded === null ? 'text-amber-700 dark:text-amber-400' : 'text-foreground',
+  }
+  const label: Record<Outcome, string> = {
+    correct: 'Correct',
+    wrong: 'Wrong',
+    unanswered: 'Not answered',
+    descriptive: awarded === null ? 'Not marked yet' : 'Marked',
+  }
+  return (
+    <span className={cn('flex shrink-0 items-center gap-1.5 text-xs font-medium', styles[outcome])}>
+      {label[outcome]} · {marks}
+    </span>
   )
 }

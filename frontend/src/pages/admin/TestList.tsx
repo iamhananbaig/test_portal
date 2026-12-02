@@ -1,20 +1,21 @@
-import { useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
-import { useQuery } from '@tanstack/react-query'
-import { FileText, Plus } from 'lucide-react'
-import api from '@/services/api'
-import Button from '@/components/ui/Button'
-import Input from '@/components/ui/Input'
-import Select from '@/components/ui/Select'
-import Card, { CardContent } from '@/components/ui/Card'
-import Table, { TableRow, TableCell } from '@/components/ui/Table'
-import Pagination from '@/components/ui/Pagination'
-import Skeleton from '@/components/ui/Skeleton'
-import EmptyState from '@/components/ui/EmptyState'
-import PageHeader from '@/components/ui/PageHeader'
-import StatusBadge from '@/components/ui/StatusBadge'
+import { useMemo } from 'react'
+import { Link, useNavigate } from 'react-router'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { MagnifyingGlassIcon, PlusIcon } from '@phosphor-icons/react'
+
+import { PageHeader } from '@/components/app/app-layout'
+import { CopyButton } from '@/components/app/copy-button'
+import { DataTable } from '@/components/app/data-table'
+import { columnHelper } from '@/components/app/data-table-columns'
+import { ErrorAlert, Loading, StatusBadge } from '@/components/app/shared'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { useDebounce } from '@/hooks/useDebounce'
-import { formatDateTime } from '@/utils/dates'
+import { useListParams } from '@/hooks/use-list-params'
+import { useServerTable } from '@/hooks/use-server-table'
+import { formatDateTime } from '@/lib/utils'
+import api from '@/services/api'
 
 interface Test {
   id: number
@@ -28,141 +29,144 @@ interface Test {
   expires_at: string | null
 }
 
+interface Page<T> {
+  data: T[]
+  meta: { total: number; last_page: number }
+}
+
+const STATUSES = [
+  ['ready', 'Ready'],
+  ['in_progress', 'In progress'],
+  ['pending_review', 'Pending review'],
+  ['completed', 'Completed'],
+  ['expired', 'Expired'],
+] as const
+
+const helper = columnHelper<Test>()
+
+/** Where a test row leads: its result once graded, the marking screen while pending. */
+function testLink(test: Test): string | null {
+  if (test.status === 'completed') return `/admin/results/${test.id}`
+  if (test.status === 'pending_review') return `/admin/marking/${test.id}`
+  return null
+}
+
+const columns = helper.columns([
+  helper.accessor('candidate_name', {
+    header: 'Candidate',
+    meta: { mobile: 'title' },
+    cell: (info) => (
+      <div className="min-w-0">
+        <div className="truncate font-medium">{info.getValue()}</div>
+        <div className="text-xs text-muted-foreground">{info.row.original.candidate_cnic}</div>
+      </div>
+    ),
+  }),
+  helper.accessor('test_id', {
+    header: 'Test ID',
+    cell: (info) => (
+      <span className="inline-flex items-center gap-1">
+        <span className="font-mono text-xs font-semibold">{info.getValue()}</span>
+        <CopyButton value={info.getValue()} label="Copy test ID" />
+      </span>
+    ),
+  }),
+  helper.accessor('duration_minutes', {
+    header: 'Duration',
+    meta: { align: 'right' },
+    cell: (info) => <span className="tabular-nums">{info.getValue()} min</span>,
+  }),
+  helper.accessor('created_at', { header: 'Created', cell: (info) => formatDateTime(info.getValue()) }),
+  helper.accessor('expires_at', {
+    header: 'Start by / ends',
+    cell: (info) => formatDateTime(info.getValue()),
+  }),
+  helper.accessor('status', {
+    header: 'Status',
+    meta: { mobile: 'subtitle' },
+    cell: (info) => <StatusBadge status={info.getValue()} />,
+  }),
+])
+
 export default function TestList() {
   const navigate = useNavigate()
-  const [searchParams, setSearchParams] = useSearchParams()
-  const filters = {
-    status: searchParams.get('status') || '',
-    search: searchParams.get('search') || '',
-  }
-  const [page, setPage] = useState(() => Number(searchParams.get('page')) || 1)
-  const debouncedSearch = useDebounce(filters.search, 300)
+  const { filters, page, perPage, setFilter, setPage, clear, hasFilters } = useListParams(['status', 'search'] as const)
+  const search = useDebounce(filters.search, 300)
 
-  const updateFilter = (key: string, value: string) => {
-    setSearchParams((prev) => {
-      if (value) prev.set(key, value)
-      else prev.delete(key)
-      prev.delete('page')
-      return prev
-    })
-    setPage(1)
-  }
-
-  const { data, isLoading } = useQuery({
-    queryKey: ['tests', page, filters.status, debouncedSearch],
-    queryFn: async () => {
-      const params: Record<string, string | number> = { page }
-      if (filters.status) params.status = filters.status
-      if (debouncedSearch) params.search = debouncedSearch
-
-      const response = await api.get('/tests', { params })
-      return { data: response.data.data, totalPages: response.data.meta.last_page }
-    },
+  const query = useQuery({
+    queryKey: ['tests', page, perPage, filters.status, search],
+    queryFn: async () =>
+      (
+        await api.get<Page<Test>>('/tests', {
+          params: { page, per_page: perPage, status: filters.status || undefined, search: search || undefined },
+        })
+      ).data,
+    placeholderData: keepPreviousData,
   })
 
-  const tests = data?.data ?? []
-  const totalPages = data?.totalPages ?? 1
+  const rows = useMemo(() => query.data?.data ?? [], [query.data])
+  const table = useServerTable({
+    columns,
+    data: rows,
+    total: query.data?.meta.total ?? 0,
+    page,
+    perPage,
+    onPageChange: setPage,
+    getRowId: (t) => String(t.id),
+  })
 
   return (
-    <div>
+    <>
       <PageHeader
         title="Tests"
-        action={
-          <Button onClick={() => navigate('/admin/tests/new')} icon={<Plus className="h-4 w-4" />}>
-            Create Test
+        description="Every test issued to a candidate. Give the candidate their Test ID; completed and pending tests open their result or marking screen."
+      >
+        <Button size="sm" nativeButton={false} render={<Link to="/admin/tests/new" />}>
+          <PlusIcon /> Create test
+        </Button>
+      </PageHeader>
+
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div className="relative w-full sm:w-80">
+          <MagnifyingGlassIcon className="absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            className="pl-7"
+            placeholder="Name, CNIC or Test ID"
+            aria-label="Search tests"
+            value={filters.search}
+            onChange={(e) => setFilter('search', e.target.value)}
+          />
+        </div>
+        <NativeSelect aria-label="Status" value={filters.status} onChange={(e) => setFilter('status', e.target.value)}>
+          <NativeSelectOption value="">All statuses</NativeSelectOption>
+          {STATUSES.map(([value, label]) => (
+            <NativeSelectOption key={value} value={value}>
+              {label}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+        {hasFilters && (
+          <Button variant="ghost" size="sm" onClick={clear}>
+            Clear filters
           </Button>
-        }
-      />
+        )}
+      </div>
 
-      <Card className="mt-6">
-        <CardContent>
-          <div className="mb-4 grid grid-cols-1 md:grid-cols-3 gap-4">
-            <Select
-              name="status"
-              label="Status"
-              value={filters.status}
-              onChange={(e) => updateFilter('status', e.target.value)}
-              options={[
-                { value: '', label: 'All' },
-                { value: 'ready', label: 'Ready' },
-                { value: 'expired', label: 'Expired' },
-                { value: 'in_progress', label: 'In Progress' },
-                { value: 'submitted', label: 'Submitted' },
-                { value: 'pending_review', label: 'Pending Review' },
-                { value: 'completed', label: 'Completed' },
-              ]}
-            />
-            <div className="md:col-span-2">
-              <Input
-                label="Search"
-                placeholder="Search by name, CNIC, or Test ID..."
-                value={filters.search}
-                onChange={(e) => updateFilter('search', e.target.value)}
-              />
-            </div>
-          </div>
-
-          {isLoading ? (
-            <div className="space-y-3 p-4">
-              {[...Array(5)].map((_, i) => (
-                <div key={i} className="flex gap-4">
-                  <Skeleton className="h-4 w-1/4" />
-                  <Skeleton className="h-4 w-1/6" />
-                  <Skeleton className="h-4 w-1/6" />
-                  <Skeleton className="h-4 w-1/6" />
-                  <Skeleton className="h-4 w-1/6" />
-                </div>
-              ))}
-            </div>
-          ) : tests.length === 0 ? (
-            <EmptyState
-              icon={FileText}
-              message="No tests found"
-              description="Create your first test to get started."
-              action={
-                <Button onClick={() => navigate('/admin/tests/new')} size="sm">
-                  Create Test
-                </Button>
-              }
-            />
-          ) : (
-            <>
-              <Table
-                columns={[
-                  { key: 'candidate', header: 'Candidate' },
-                  { key: 'test_id', header: 'Test ID' },
-                  { key: 'created', header: 'Created' },
-                  { key: 'expires', header: 'Valid Until' },
-                  { key: 'status', header: 'Status' },
-                ]}
-              >
-                {tests.map((test: Test) => (
-                  <TableRow key={test.id}>
-                    <TableCell>
-                      <p className="font-medium text-slate-900 dark:text-slate-100">{test.candidate_name}</p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">{test.candidate_cnic}</p>
-                    </TableCell>
-                    <TableCell>
-                      <span className="font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        {test.test_id}
-                      </span>
-                    </TableCell>
-                    <TableCell>{formatDateTime(test.created_at)}</TableCell>
-                    <TableCell>{test.expires_at ? formatDateTime(test.expires_at) : '—'}</TableCell>
-                    <TableCell>
-                      <StatusBadge status={test.status} />
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </Table>
-              <Pagination page={page} totalPages={totalPages} onPageChange={(p) => {
-                setPage(p)
-                setSearchParams((prev) => { prev.set('page', String(p)); return prev })
-              }} />
-            </>
-          )}
-        </CardContent>
-      </Card>
-    </div>
+      <ErrorAlert error={query.error} />
+      {query.isPending ? (
+        <Loading />
+      ) : (
+        <DataTable
+          table={table}
+          total={query.data?.meta.total}
+          onRowClick={(t) => {
+            const to = testLink(t)
+            if (to) navigate(to)
+          }}
+          rowClassName={(t) => (testLink(t) ? undefined : 'cursor-default')}
+          emptyMessage={hasFilters ? 'No test matches the filters.' : 'No tests yet — create one with “Create test”.'}
+        />
+      )}
+    </>
   )
 }
