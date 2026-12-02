@@ -17,6 +17,10 @@ class TestResource extends JsonResource
             'candidate_id' => $this->candidate_id,
             'duration_minutes' => $this->duration_minutes,
             'total_marks' => (float) $this->total_marks,
+            'pass_percent' => $this->pass_percent,
+            'require_fullscreen' => $this->require_fullscreen,
+            'invited_at' => $this->invited_at,
+            'reminded_at' => $this->reminded_at,
             'status' => $this->status,
             'created_at' => $this->created_at,
             'started_at' => $this->started_at,
@@ -26,6 +30,8 @@ class TestResource extends JsonResource
             'submission_method' => $this->submission_method,
             'left_test_count' => $this->whenCounted('leftTestEvents'),
             'candidate' => new CandidateResource($this->whenLoaded('candidate')),
+            'candidate_email' => $this->whenLoaded('candidate', fn () => $this->candidate?->email),
+            'candidate_phone' => $this->whenLoaded('candidate', fn () => $this->candidate?->phone),
             'questions' => TestQuestionResource::collection($this->whenLoaded('test_questions')),
         ];
     }

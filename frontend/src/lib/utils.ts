@@ -40,3 +40,9 @@ export function formatCnic(input: string): string {
   if (d.length <= 12) return `${d.slice(0, 5)}-${d.slice(5)}`
   return `${d.slice(0, 5)}-${d.slice(5, 12)}-${d.slice(12)}`
 }
+
+/** Date → value for <input type="datetime-local"> in local time ("2026-12-05T17:30"). */
+export function toLocalInput(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}

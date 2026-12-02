@@ -30,8 +30,8 @@ class UpdateCandidateRequest extends FormRequest
             'cnic' => ['nullable', 'string', 'regex:/^\d{5}-\d{7}-\d$/', Rule::unique('candidates', 'cnic')->ignore($this->route('candidate'))],
             'employee_id' => ['nullable', 'string', 'max:50', Rule::unique('candidates', 'employee_id')->ignore($this->route('candidate'))],
             'employee_id_reason' => ['nullable', 'string', 'max:255'],
-            'department' => ['nullable', 'string', 'max:255'],
-            'designation' => ['nullable', 'string', 'max:255'],
+            'department' => ['nullable', 'string', 'max:255', Rule::exists('lookups', 'name')->where('type', 'department')],
+            'designation' => ['nullable', 'string', 'max:255', Rule::exists('lookups', 'name')->where('type', 'designation')],
             'employment_status' => ['sometimes', Rule::in(Candidate::STATUSES)],
             'hired_on' => ['nullable', 'date'],
             'confirmed_on' => ['nullable', 'date'],
@@ -46,6 +46,8 @@ class UpdateCandidateRequest extends FormRequest
     public function messages(): array
     {
         return [
+            'department.exists' => 'Choose a department from the list (add new ones under Settings → Departments).',
+            'designation.exists' => 'Choose a designation from the list (add new ones under Settings → Designations).',
             'cnic.regex' => 'CNIC must look like 35202-1234567-1.',
             'cnic.unique' => 'Another person already has this CNIC.',
             'employee_id.unique' => 'Another person already has this employee ID.',

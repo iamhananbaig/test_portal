@@ -4,6 +4,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { ArrowRightIcon } from '@phosphor-icons/react'
 
 import { PageHeader } from '@/components/app/app-layout'
+import { Can } from '@/components/app/can'
 import { DataTable } from '@/components/app/data-table'
 import { TestIdLink } from '@/components/app/test-id-link'
 import { columnHelper } from '@/components/app/data-table-columns'
@@ -68,9 +69,11 @@ export default function Marking() {
           id: 'action',
           meta: { align: 'right', mobile: 'hide' },
           cell: ({ row }) => (
-            <Button size="sm" onClick={() => navigate(`/admin/marking/${row.original.id}`)}>
-              Mark <ArrowRightIcon data-icon="inline-end" />
-            </Button>
+            <Can perm="mark">
+              <Button size="sm" onClick={() => navigate(`/admin/marking/${row.original.id}`)}>
+                Mark <ArrowRightIcon data-icon="inline-end" />
+              </Button>
+            </Can>
           ),
         }),
       ]),

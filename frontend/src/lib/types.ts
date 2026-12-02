@@ -17,6 +17,10 @@ export interface TestProfile {
   id: number
   name: string
   duration_minutes: number
+  start_window_hours: number
+  pass_percent: number | null
+  shuffle_options: boolean
+  require_fullscreen: boolean
   categories: { id: number; category_id: number; category_name: string; question_count: number }[]
 }
 

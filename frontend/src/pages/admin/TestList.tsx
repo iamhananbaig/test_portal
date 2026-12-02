@@ -4,6 +4,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { MagnifyingGlassIcon, PlusIcon } from '@phosphor-icons/react'
 
 import { PageHeader } from '@/components/app/app-layout'
+import { Can } from '@/components/app/can'
 import { CopyButton } from '@/components/app/copy-button'
 import { DataTable } from '@/components/app/data-table'
 import { LeftTestBadge } from '@/components/app/left-test-badge'
@@ -118,9 +119,11 @@ export default function TestList() {
         title="Tests"
         description="Every test issued to a candidate. Click a test to see it — including live progress while the candidate is answering."
       >
+        <Can perm="manage">
         <Button size="sm" nativeButton={false} render={<Link to="/admin/tests/new" />}>
           <PlusIcon /> Create test
         </Button>
+        </Can>
       </PageHeader>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">

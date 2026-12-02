@@ -1,4 +1,4 @@
-import { CopyIcon, EyeSlashIcon, ArrowClockwiseIcon, ClipboardTextIcon, ShieldCheckIcon, ShieldWarningIcon, AppWindowIcon } from "@phosphor-icons/react"
+import { ArrowsInIcon, CopyIcon, EyeSlashIcon, ArrowClockwiseIcon, ClipboardTextIcon, ShieldCheckIcon, ShieldWarningIcon, AppWindowIcon } from "@phosphor-icons/react"
 
 import { Stat } from "@/components/app/shared"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -12,6 +12,7 @@ export interface Integrity {
   copies: number
   pastes: number
   reloads: number
+  fullscreen_exits?: number
   events: { id: number; type: string; question_number: number | null; duration_seconds: number | null; occurred_at: string }[]
 }
 
@@ -21,6 +22,7 @@ const LABELS: Record<string, { label: string; icon: React.ComponentType<{ classN
   copy: { label: "Copied text", icon: CopyIcon },
   paste: { label: "Pasted text", icon: ClipboardTextIcon },
   page_reload: { label: "Reopened the test page", icon: ArrowClockwiseIcon },
+  fullscreen_exit: { label: "Left full screen", icon: ArrowsInIcon },
 }
 
 function duration(seconds: number): string {
@@ -58,7 +60,12 @@ export function IntegrityCard({ integrity, live }: { integrity: Integrity; live?
             tone={integrity.time_away_seconds >= 60 ? "warning" : undefined}
           />
           <Stat label="Copy / paste" value={`${integrity.copies} / ${integrity.pastes}`} tone={integrity.pastes ? "warning" : undefined} />
-          <Stat label="Page reopened" value={integrity.reloads} />
+          <Stat
+            label="Page reopened"
+            value={integrity.reloads}
+            hint={integrity.fullscreen_exits ? `left full screen ${integrity.fullscreen_exits}×` : undefined}
+            tone={integrity.fullscreen_exits ? "warning" : undefined}
+          />
         </div>
         {integrity.events.length > 0 && (
           <details className="text-sm">

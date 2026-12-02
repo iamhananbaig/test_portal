@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\LoginRequest;
+use App\Support\Audit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Tymon\JWTAuth\Exceptions\JWTException;
@@ -22,6 +23,14 @@ class AuthController extends Controller
         }
 
         $user = JWTAuth::user();
+
+        if (! $user->is_active) {
+            JWTAuth::setToken($token)->invalidate();
+
+            return response()->json(['message' => 'Your account is deactivated. Ask an administrator.'], 403);
+        }
+
+        Audit::log('signed in', 'Signed in', $user, user: $user);
 
         return response()->json([
             'user' => $user,

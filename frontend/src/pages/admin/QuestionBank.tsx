@@ -4,6 +4,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { ImageIcon, MagnifyingGlassIcon, PlusIcon, UploadSimpleIcon } from '@phosphor-icons/react'
 
 import { PageHeader } from '@/components/app/app-layout'
+import { Can } from '@/components/app/can'
 import { DataTable } from '@/components/app/data-table'
 import { columnHelper } from '@/components/app/data-table-columns'
 import { ErrorAlert, Loading, StatusBadge } from '@/components/app/shared'
@@ -20,6 +21,7 @@ import { toast } from '@/lib/toast'
 import type { Category, Page } from '@/lib/types'
 import { formatMarks } from '@/lib/utils'
 import api from '@/services/api'
+import { useCan } from '@/hooks/use-can'
 
 interface Question {
   id: number
@@ -30,6 +32,8 @@ interface Question {
   image_path: string | null
   marks: number
   is_active: boolean
+  attempts_count: number | null
+  correct_count: number | null
 }
 
 const helper = columnHelper<Question>()
@@ -37,6 +41,7 @@ const helper = columnHelper<Question>()
 export default function QuestionBank() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const can = useCan()
   const categories = useCategories()
   const { filters, page, perPage, setFilter, setPage, clear, hasFilters } = useListParams(
     ['category_id', 'type', 'is_active', 'search'] as const,
@@ -102,6 +107,26 @@ export default function QuestionBank() {
           meta: { align: 'right' },
           cell: (info) => <span className="tabular-nums">{formatMarks(info.getValue())}</span>,
         }),
+        helper.accessor((q) => (q.type === 'mcq' && q.attempts_count ? (q.correct_count ?? 0) / q.attempts_count : null), {
+          id: 'correct_rate',
+          header: 'Answered correctly',
+          meta: { align: 'right' },
+          cell: (info) => {
+            const q = info.row.original
+            const rate = info.getValue()
+            if (q.type !== 'mcq') return <span className="text-muted-foreground">—</span>
+            if (rate === null) return <span className="text-xs text-muted-foreground">Not used yet</span>
+            const pct = Math.round(rate * 100)
+            // Very easy / very hard questions are worth a review.
+            const note = q.attempts_count! >= 5 && (pct >= 90 ? 'very easy' : pct <= 20 ? 'very hard' : null)
+            return (
+              <span className="tabular-nums" title={`${q.correct_count} of ${q.attempts_count} graded answers correct`}>
+                {pct}% <span className="text-xs text-muted-foreground">of {q.attempts_count}</span>
+                {note && <span className="ml-1 text-[0.65rem] font-medium text-amber-700 dark:text-amber-400">{note}</span>}
+              </span>
+            )
+          },
+        }),
         helper.accessor('is_active', {
           header: 'Active',
           cell: (info) => (
@@ -109,7 +134,7 @@ export default function QuestionBank() {
               <Switch
                 size="sm"
                 checked={info.getValue()}
-                disabled={toggle.isPending}
+                disabled={toggle.isPending || !can('manage')}
                 onCheckedChange={() => toggle.mutate(info.row.original)}
                 aria-label={info.getValue() ? 'Deactivate question' : 'Activate question'}
               />
@@ -117,7 +142,7 @@ export default function QuestionBank() {
           ),
         }),
       ]),
-    [toggle],
+    [toggle, can],
   )
 
   const rows = useMemo(() => query.data?.data ?? [], [query.data])
@@ -137,12 +162,14 @@ export default function QuestionBank() {
         title="Questions"
         description="The question bank. Tests draw active questions at random; edits never change tests already issued."
       >
+        <Can perm="manage">
         <Button size="sm" variant="outline" nativeButton={false} render={<Link to="/admin/questions/bulk-upload" />}>
           <UploadSimpleIcon /> Bulk upload
         </Button>
         <Button size="sm" nativeButton={false} render={<Link to="/admin/questions/new" />}>
           <PlusIcon /> Add question
         </Button>
+        </Can>
       </PageHeader>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">

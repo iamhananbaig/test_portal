@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\Auditable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -20,7 +21,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 #[Hidden([])]
 class Candidate extends Model
 {
-    use HasFactory;
+    use Auditable, HasFactory;
 
     public const STATUS_CANDIDATE = 'candidate';
 

@@ -59,6 +59,8 @@ class PerformanceReportService
             'total_marks' => (float) $t->total_marks,
             'obtained_marks' => (float) ($t->result?->total_obtained ?? 0),
             'percent' => $this->percent($t->result?->total_obtained, $t->total_marks),
+            'pass_percent' => $t->pass_percent,
+            'passed' => $t->passed(),
             'categories' => $categoryScores->get($t->id, collect())->map(fn ($c) => $this->percent($c['obtained'], $c['total']))->all(),
         ])->values();
 
@@ -97,6 +99,8 @@ class PerformanceReportService
                     // Shown for reference only; never part of the averages.
                     'excel_score' => $person->excel_score !== null ? (float) $person->excel_score : null,
                     'tests_count' => $personTests->count(),
+                    'passed_count' => $personTests->filter(fn (Test $t) => $t->passed() === true)->count(),
+                    'failed_count' => $personTests->filter(fn (Test $t) => $t->passed() === false)->count(),
                     'average_percent' => $pcts->isNotEmpty() ? round($pcts->avg(), 1) : null,
                     'best_percent' => $pcts->max(),
                     'latest_percent' => $this->percent($latest->result?->total_obtained, $latest->total_marks),
@@ -108,6 +112,27 @@ class PerformanceReportService
             ->values();
 
         $allPcts = $testRows->pluck('percent')->filter(fn ($p) => $p !== null);
+        $judged = $testRows->filter(fn ($t) => $t['passed'] !== null);
+
+        // Department comparison: average of each employee's average, so busy people don't dominate.
+        $departments = $people
+            ->groupBy(fn ($p) => $p['department'] ?? 'No department')
+            ->map(function (Collection $members, string $name) use ($testRows) {
+                $ids = $members->pluck('candidate_id');
+                $deptTests = $testRows->whereIn('candidate_id', $ids);
+                $avgs = $members->pluck('average_percent')->filter(fn ($p) => $p !== null);
+                $deptJudged = $deptTests->filter(fn ($t) => $t['passed'] !== null);
+
+                return [
+                    'department' => $name,
+                    'people' => $members->count(),
+                    'tests' => $deptTests->count(),
+                    'average_percent' => $avgs->isNotEmpty() ? round($avgs->avg(), 1) : null,
+                    'pass_rate' => $deptJudged->isNotEmpty() ? round($deptJudged->where('passed', true)->count() / $deptJudged->count() * 100, 1) : null,
+                ];
+            })
+            ->sortByDesc('average_percent')
+            ->values();
 
         return [
             'range' => ['from' => $from->toDateString(), 'to' => $to->toDateString()],
@@ -116,7 +141,9 @@ class PerformanceReportService
                 'tests' => $graded->count(),
                 'pending_review' => $tests->where('status', 'pending_review')->count(),
                 'average_percent' => $allPcts->isNotEmpty() ? round($allPcts->avg(), 1) : null,
+                'pass_rate' => $judged->isNotEmpty() ? round($judged->where('passed', true)->count() / $judged->count() * 100, 1) : null,
             ],
+            'departments' => $departments->all(),
             'categories' => $categories->all(),
             'people' => $people->all(),
             'tests' => $testRows->all(),

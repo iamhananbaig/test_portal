@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router'
+import { useNavigate, useSearchParams } from 'react-router'
 
 import { BrandMark } from '@/components/app/brand'
 import { CandidateShell } from '@/components/app/candidate-shell'
@@ -18,7 +18,9 @@ function formatTestId(input: string): string {
 
 export default function CandidateLogin() {
   const navigate = useNavigate()
-  const [testId, setTestId] = useState('')
+  const [params] = useSearchParams()
+  // Links in invitation emails / WhatsApp carry the Test ID (?id=ABCD-2345).
+  const [testId, setTestId] = useState(() => formatTestId(params.get('id') ?? ''))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 

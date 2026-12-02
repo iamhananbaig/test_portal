@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ArrowRightIcon, PencilLineIcon, PlusIcon } from '@phosphor-icons/react'
 
 import { PageHeader } from '@/components/app/app-layout'
+import { Can } from '@/components/app/can'
 import { Score } from '@/components/app/score'
 import { EmptyState, ErrorAlert, Loading, Stat, StatusBadge } from '@/components/app/shared'
 import { Button } from '@/components/ui/button'
@@ -52,9 +53,11 @@ export default function Dashboard() {
   return (
     <>
       <PageHeader title="Dashboard" description="Where things stand across tests, marking and the question bank.">
+        <Can perm="manage">
         <Button size="sm" nativeButton={false} render={<Link to="/admin/tests/new" />}>
           <PlusIcon /> Create test
         </Button>
+        </Can>
       </PageHeader>
 
       {s.pending_marking > 0 && (

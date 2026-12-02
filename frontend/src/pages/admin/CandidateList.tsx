@@ -14,6 +14,7 @@ import {
 } from '@phosphor-icons/react'
 
 import { PageHeader } from '@/components/app/app-layout'
+import { Can } from '@/components/app/can'
 import { BulkGenerateDialog } from '@/components/app/bulk-generate-dialog'
 import { ConfirmDialog } from '@/components/app/confirm-dialog'
 import { DataTable } from '@/components/app/data-table'
@@ -214,12 +215,14 @@ export default function CandidateList() {
         title="People"
         description="Job candidates and employees. Select people to issue them tests in one go; open someone to see their tests, hire or confirm them, or link past tests."
       >
+        <Can perm="manage">
         <Button size="sm" variant="outline" nativeButton={false} render={<Link to="/admin/candidates/bulk-update" />}>
           <UserListIcon /> Bulk update
         </Button>
         <Button size="sm" nativeButton={false} render={<Link to="/admin/candidates/new" />}>
           <PlusIcon /> Add person
         </Button>
+        </Can>
       </PageHeader>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -261,9 +264,11 @@ export default function CandidateList() {
           <span>
             <span className="font-medium">{selected.size}</span> selected
           </span>
-          <Button size="sm" onClick={() => setGenerating(true)}>
-            <PlayIcon /> Generate tests
-          </Button>
+          <Can perm="manage">
+            <Button size="sm" onClick={() => setGenerating(true)}>
+              <PlayIcon /> Generate tests
+            </Button>
+          </Can>
           <Button size="sm" variant="ghost" onClick={() => setSelected(new Map())}>
             <XIcon /> Clear selection
           </Button>

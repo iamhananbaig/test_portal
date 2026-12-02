@@ -5,9 +5,11 @@ import { useTable } from '@tanstack/react-table'
 import { ArrowsLeftRightIcon, BriefcaseIcon, DotsThreeIcon, DownloadSimpleIcon, IdentificationCardIcon, LinkIcon, LinkBreakIcon, PencilSimpleIcon, PlusIcon, SealCheckIcon, SignOutIcon, ArrowCounterClockwiseIcon } from '@phosphor-icons/react'
 
 import { PageHeader } from '@/components/app/app-layout'
+import { Can } from '@/components/app/can'
 import { ConfirmDialog } from '@/components/app/confirm-dialog'
 import { ChangeEmployeeIdDialog, EmploymentDialog, LeaveDialog } from '@/components/app/employment-dialogs'
 import { LinkTestsDialog } from '@/components/app/link-tests-dialog'
+import { ScoreTrendChart } from '@/components/app/score-trend-chart'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { LEAVING_REASONS, type Person } from '@/lib/types'
 import { DataTable } from '@/components/app/data-table'
@@ -34,6 +36,9 @@ interface CandidateTestRow {
   total_marks: number
   obtained_marks: number | null
   created_at: string
+  submitted_at: string | null
+  pass_percent: number | null
+  passed: boolean | null
 }
 
 interface IdChange {
@@ -162,6 +167,7 @@ export default function CandidateDetail() {
         }
         back={{ to: '/admin/candidates', label: 'People' }}
       >
+        <Can perm="manage">
         <Button size="sm" variant="outline" nativeButton={false} render={<Link to={`/admin/candidates/${c.id}/edit`} />}>
           <PencilSimpleIcon /> Edit
         </Button>
@@ -188,6 +194,7 @@ export default function CandidateDetail() {
         <Button size="sm" nativeButton={false} render={<Link to={`/admin/tests/new?candidate=${c.id}`} />}>
           <PlusIcon /> Create test
         </Button>
+        </Can>
       </PageHeader>
 
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -252,11 +259,13 @@ export default function CandidateDetail() {
             <CardTitle className="flex items-center gap-2">
               <IdentificationCardIcon className="size-4 text-muted-foreground" /> Employment
             </CardTitle>
-            <CardAction>
-              <Button size="sm" variant="ghost" onClick={() => setEmploymentDialog('change-id')}>
-                <ArrowsLeftRightIcon /> Change employee ID
-              </Button>
-            </CardAction>
+            <Can perm="manage">
+              <CardAction>
+                <Button size="sm" variant="ghost" onClick={() => setEmploymentDialog('change-id')}>
+                  <ArrowsLeftRightIcon /> Change employee ID
+                </Button>
+              </CardAction>
+            </Can>
           </CardHeader>
           <CardContent>
             <Description
@@ -309,11 +318,28 @@ export default function CandidateDetail() {
         </Card>
       </div>
 
+      {graded.length > 0 && (
+        <div className="mt-4">
+          <ScoreTrendChart
+            points={graded.map((t) => ({
+              id: t.id,
+              test_id: t.test_id,
+              date: t.submitted_at ?? t.created_at,
+              percent: percent(t.obtained_marks, t.total_marks) ?? 0,
+              pass_percent: t.pass_percent,
+            }))}
+            onOpen={(testId) => navigate(`/admin/tests/${testId}`)}
+          />
+        </div>
+      )}
+
       <div className="mt-6 mb-2 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">Tests</h2>
-        <Button size="sm" variant="outline" onClick={() => setLinking(true)}>
-          <LinkIcon /> Link past tests
-        </Button>
+        <Can perm="manage">
+          <Button size="sm" variant="outline" onClick={() => setLinking(true)}>
+            <LinkIcon /> Link past tests
+          </Button>
+        </Can>
       </div>
       <DataTable
         table={table}

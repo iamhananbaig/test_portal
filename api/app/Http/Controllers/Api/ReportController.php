@@ -55,7 +55,7 @@ class ReportController extends Controller
             $writer->addRow($this->row(["Average % is the mean of each graded test's percentage in the period. The Excel score is shown for reference and is NOT included in any average."]));
             $writer->addRow($this->row([]));
             $writer->addRow($this->row(array_merge(
-                ['Employee ID', 'Name', 'Department', 'Designation', 'Status', 'Tests in period', 'Average %', 'Best %', 'Latest %', 'Latest test'],
+                ['Employee ID', 'Name', 'Department', 'Designation', 'Status', 'Tests in period', 'Passed', 'Failed', 'Average %', 'Best %', 'Latest %', 'Latest test'],
                 array_map(fn ($c) => "{$c} avg %", $categories),
                 ['Excel score /20 (not in average)'],
             )));
@@ -63,26 +63,31 @@ class ReportController extends Controller
                 $writer->addRow($this->row(array_merge(
                     [
                         $p['employee_id'], $p['name'], $p['department'], $p['designation'], ucfirst((string) $p['employment_status']),
-                        $p['tests_count'], $p['average_percent'], $p['best_percent'], $p['latest_percent'], $this->date($p['latest_at']),
+                        $p['tests_count'], $p['passed_count'], $p['failed_count'], $p['average_percent'], $p['best_percent'], $p['latest_percent'], $this->date($p['latest_at']),
                     ],
                     array_map(fn ($c) => $p['categories'][$c] ?? null, $categories),
                     [$p['excel_score']],
                 )));
             }
             $writer->addRow($this->row([]));
-            $writer->addRow($this->row(['Employees', $report['summary']['people'], 'Graded tests', $report['summary']['tests'], 'Overall average %', $report['summary']['average_percent']]));
+            $writer->addRow($this->row(['Employees', $report['summary']['people'], 'Graded tests', $report['summary']['tests'], 'Overall average %', $report['summary']['average_percent'], 'Pass rate %', $report['summary']['pass_rate']]));
+            $writer->addRow($this->row([]));
+            $writer->addRow($this->row(['By department', 'Employees', 'Tests', 'Average %', 'Pass rate %']));
+            foreach ($report['departments'] as $d) {
+                $writer->addRow($this->row([$d['department'], $d['people'], $d['tests'], $d['average_percent'], $d['pass_rate']]));
+            }
             if ($report['summary']['pending_review'] > 0) {
                 $writer->addRow($this->row(["{$report['summary']['pending_review']} test(s) in the period are still waiting for descriptive marking and are not included."]));
             }
 
             $writer->addNewSheetAndMakeItCurrent()->setName('Test-wise scores');
             $writer->addRow($this->row(array_merge(
-                ['Employee ID', 'Name', 'Department', 'Designation', 'Test ID', 'Date', 'Marks', 'Out of', '%'],
+                ['Employee ID', 'Name', 'Department', 'Designation', 'Test ID', 'Date', 'Marks', 'Out of', '%', 'Pass mark %', 'Result'],
                 array_map(fn ($c) => "{$c} %", $categories),
             )));
             foreach (collect($report['tests'])->sortBy([['employee_id', 'asc'], ['submitted_at', 'asc']]) as $t) {
                 $writer->addRow($this->row(array_merge(
-                    [$t['employee_id'], $t['name'], $t['department'], $t['designation'], $t['test_id'], $this->date($t['submitted_at']), $t['obtained_marks'], $t['total_marks'], $t['percent']],
+                    [$t['employee_id'], $t['name'], $t['department'], $t['designation'], $t['test_id'], $this->date($t['submitted_at']), $t['obtained_marks'], $t['total_marks'], $t['percent'], $t['pass_percent'], $t['passed'] === null ? '' : ($t['passed'] ? 'Pass' : 'Fail')],
                     array_map(fn ($c) => $t['categories'][$c] ?? null, $categories),
                 )));
             }

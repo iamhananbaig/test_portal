@@ -23,7 +23,9 @@ class TestEvent extends Model
 
     public const PAGE_RELOAD = 'page_reload';
 
-    public const TYPES = [self::TAB_HIDDEN, self::WINDOW_BLUR, self::COPY, self::PASTE, self::PAGE_RELOAD];
+    public const FULLSCREEN_EXIT = 'fullscreen_exit';
+
+    public const TYPES = [self::TAB_HIDDEN, self::WINDOW_BLUR, self::COPY, self::PASTE, self::PAGE_RELOAD, self::FULLSCREEN_EXIT];
 
     public const UPDATED_AT = null;
 

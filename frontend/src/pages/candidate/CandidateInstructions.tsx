@@ -18,6 +18,7 @@ interface InstructionsData {
   duration_minutes: number
   total_marks: number
   status: string
+  require_fullscreen?: boolean
   category_breakdown: { category: string; count: number; marks: number }[]
 }
 
@@ -44,7 +45,11 @@ export default function CandidateInstructions() {
 
   const start = useMutation({
     mutationFn: () => candidateApi.post(`/candidate/${testId}/start`),
-    onSuccess: () => navigate(`/candidate/${testId}/test`),
+    onSuccess: () => {
+      // Full-screen tests: enter it from this click (browsers only allow it from a user action).
+      if (query.data?.require_fullscreen) document.documentElement.requestFullscreen?.().catch(() => {})
+      navigate(`/candidate/${testId}/test`)
+    },
   })
 
   if (query.isPending) {
@@ -118,6 +123,13 @@ export default function CandidateInstructions() {
               </Table>
             </div>
           </section>
+
+          {data.require_fullscreen && (
+            <p className="rounded-md border border-primary/30 bg-primary/5 p-3 text-sm">
+              <span className="font-medium">This test runs in full screen.</span> It switches to full screen when you start; leaving full screen hides the questions until
+              you return, and is recorded.
+            </p>
+          )}
 
           <section>
             <h2 className="mb-2 text-sm font-semibold">Before you start</h2>

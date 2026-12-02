@@ -5,6 +5,7 @@ import { DotsThreeIcon, PencilSimpleIcon, PlusIcon } from '@phosphor-icons/react
 import { Link } from 'react-router'
 
 import { PageHeader } from '@/components/app/app-layout'
+import { Can } from '@/components/app/can'
 import { DataTable } from '@/components/app/data-table'
 import { columnHelper, features } from '@/components/app/data-table-columns'
 import { ErrorAlert, Loading } from '@/components/app/shared'
@@ -20,11 +21,13 @@ import { errorMessage, fieldErrors } from '@/lib/errors'
 import { toast } from '@/lib/toast'
 import type { Category } from '@/lib/types'
 import api from '@/services/api'
+import { useCan } from '@/hooks/use-can'
 
 const helper = columnHelper<Category>()
 
 export default function Categories() {
   const queryClient = useQueryClient()
+  const can = useCan()
   const query = useCategories()
   const [editing, setEditing] = useState<Category | 'new' | null>(null)
 
@@ -66,7 +69,7 @@ export default function Categories() {
               <Switch
                 size="sm"
                 checked={info.getValue()}
-                disabled={toggle.isPending}
+                disabled={toggle.isPending || !can('manage')}
                 onCheckedChange={() => toggle.mutate(info.row.original)}
                 aria-label={`${info.getValue() ? 'Deactivate' : 'Activate'} ${info.row.original.name}`}
               />
@@ -95,7 +98,7 @@ export default function Categories() {
           ),
         }),
       ]),
-    [toggle],
+    [toggle, can],
   )
 
   const table = useTable({
@@ -112,9 +115,11 @@ export default function Categories() {
         title="Categories"
         description="Groups of questions (IQ, Accounting, …). Tests and profiles pick a number of questions from each. Inactive categories stay on old tests but can't be used for new ones."
       >
+        <Can perm="manage">
         <Button size="sm" onClick={() => setEditing('new')}>
           <PlusIcon /> Add category
         </Button>
+        </Can>
       </PageHeader>
 
       <ErrorAlert error={query.error} />

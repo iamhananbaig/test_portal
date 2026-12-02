@@ -9,6 +9,7 @@ import { DataTable } from '@/components/app/data-table'
 import { columnHelper, features } from '@/components/app/data-table-columns'
 import { EmptyState, ErrorAlert, Loading, Stat, StatusBadge } from '@/components/app/shared'
 import { TestIdLink } from '@/components/app/test-id-link'
+import { DepartmentChart, type DepartmentRow } from '@/components/app/department-chart'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
@@ -31,6 +32,8 @@ interface PersonRow {
   employment_status: string
   excel_score: number | null
   tests_count: number
+  passed_count: number
+  failed_count: number
   average_percent: number | null
   best_percent: number | null
   latest_percent: number | null
@@ -49,12 +52,14 @@ interface TestRow {
   total_marks: number
   obtained_marks: number
   percent: number | null
+  passed: boolean | null
   categories: Record<string, number | null>
 }
 
 interface Report {
   range: { from: string; to: string }
-  summary: { people: number; tests: number; pending_review: number; average_percent: number | null }
+  summary: { people: number; tests: number; pending_review: number; average_percent: number | null; pass_rate: number | null }
+  departments: DepartmentRow[]
   categories: string[]
   people: PersonRow[]
   tests: TestRow[]
@@ -188,6 +193,19 @@ export default function Reports() {
           sortUndefined: 'last',
           cell: (info) => <Pct value={info.getValue()} strong />,
         }),
+        personHelper.accessor((r) => r.passed_count + r.failed_count, {
+          id: 'pass_fail',
+          header: 'Passed',
+          meta: { align: 'right' },
+          cell: (info) =>
+            info.getValue() ? (
+              <span className="tabular-nums">
+                {info.row.original.passed_count}/{info.getValue()}
+              </span>
+            ) : (
+              <span className="text-muted-foreground">—</span>
+            ),
+        }),
         personHelper.accessor('best_percent', { header: 'Best', meta: { align: 'right' }, cell: (info) => <Pct value={info.getValue()} /> }),
         personHelper.accessor('latest_percent', {
           header: 'Latest',
@@ -242,6 +260,17 @@ export default function Reports() {
           ),
         }),
         testHelper.accessor('percent', { header: '%', meta: { align: 'right' }, cell: (info) => <Pct value={info.getValue()} strong /> }),
+        testHelper.accessor('passed', {
+          header: 'Result',
+          cell: (info) =>
+            info.getValue() === null ? (
+              <span className="text-muted-foreground">—</span>
+            ) : (
+              <span className={cn('text-xs font-semibold', info.getValue() ? 'text-emerald-700 dark:text-emerald-400' : 'text-destructive')}>
+                {info.getValue() ? 'Pass' : 'Fail'}
+              </span>
+            ),
+        }),
         ...categories.map((c) =>
           testHelper.accessor((row) => row.categories[c] ?? null, {
             id: `cat:${c}`,
@@ -351,7 +380,11 @@ export default function Reports() {
           <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat label="Employees" value={s?.people ?? 0} hint={`${formatDate(from)} – ${formatDate(to)}`} />
             <Stat label="Graded tests" value={s?.tests ?? 0} />
-            <Stat label="Overall average" value={<Pct value={s?.average_percent} strong />} hint="Mean of test percentages" />
+            <Stat
+              label="Overall average"
+              value={<Pct value={s?.average_percent} strong />}
+              hint={s?.pass_rate !== null && s?.pass_rate !== undefined ? `Pass rate ${formatMarks(s.pass_rate)}%` : 'Mean of test percentages'}
+            />
             <Stat
               label="Waiting for marking"
               value={s?.pending_review ?? 0}
@@ -373,6 +406,11 @@ export default function Reports() {
             />
           ) : (
             <>
+              {query.data && query.data.departments.length > 1 && !department && (
+                <div className="mb-4">
+                  <DepartmentChart rows={query.data.departments} />
+                </div>
+              )}
               <Tabs value={view} onValueChange={(v) => setView(v as 'people' | 'tests')} className="mb-3">
                 <TabsList>
                   <TabsTrigger value="people">Summary by employee {query.data?.people.length}</TabsTrigger>

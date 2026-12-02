@@ -208,14 +208,16 @@ class BulkCandidateController extends Controller
             $validator = validator($row['values'], [
                 'cnic' => ['nullable', 'regex:/^\d{5}-\d{7}-\d$/', Rule::unique('candidates', 'cnic')->ignore($person->id)],
                 'employee_id' => ['nullable', 'string', 'max:50', Rule::unique('candidates', 'employee_id')->ignore($person->id)],
-                'department' => ['nullable', 'string', 'max:255'],
-                'designation' => ['nullable', 'string', 'max:255'],
+                'department' => ['nullable', 'string', 'max:255', Rule::exists('lookups', 'name')->where('type', 'department')],
+                'designation' => ['nullable', 'string', 'max:255', Rule::exists('lookups', 'name')->where('type', 'designation')],
                 'employment_status' => ['nullable', Rule::in(Candidate::STATUSES)],
             ], [
                 'cnic.regex' => 'CNIC must look like 35202-1234567-1.',
                 'cnic.unique' => 'CNIC already belongs to someone else.',
                 'employee_id.unique' => 'Employee ID already belongs to someone else.',
-                'employment_status.in' => 'Status must be candidate, probation or confirmed.',
+                'employment_status.in' => 'Status must be candidate, probation, confirmed or left.',
+                'department.exists' => 'Department is not in the list — add it under Settings first.',
+                'designation.exists' => 'Designation is not in the list — add it under Settings first.',
             ]);
             $errors = $validator->errors()->all();
 

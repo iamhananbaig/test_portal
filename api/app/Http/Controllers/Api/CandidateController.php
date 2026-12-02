@@ -73,6 +73,7 @@ class CandidateController extends Controller
             'duration_minutes' => $test->duration_minutes,
             'total_marks' => $test->total_marks,
             'status' => $test->status,
+            'require_fullscreen' => (bool) $test->require_fullscreen,
             'category_breakdown' => $categoryBreakdown,
         ]);
     }
@@ -156,6 +157,7 @@ class CandidateController extends Controller
             'remaining_seconds' => (int) $remainingSeconds,
             'candidate_name' => $test->candidate_name,
             'test_id' => $test->test_id,
+            'require_fullscreen' => (bool) $test->require_fullscreen,
         ]);
     }
 

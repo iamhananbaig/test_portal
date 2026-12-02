@@ -1,0 +1,20 @@
+<x-mail::message>
+# Hello {{ $test->candidate_name }},
+
+You have been invited to take an online test.
+
+<x-mail::panel>
+**Test ID:** {{ $test->test_id }}<br>
+**Time allowed:** {{ $test->duration_minutes }} minutes<br>
+**Start by:** {{ $test->expires_at?->format('d-M-Y, g:i A') }}
+</x-mail::panel>
+
+<x-mail::button :url="$link">
+Open the test
+</x-mail::button>
+
+The timer starts when you press **Start test**, and can't be paused. Use a laptop or desktop with a steady connection, and stay on the test page — switching tabs or windows is recorded.
+
+Thanks,<br>
+{{ config('app.name') }}
+</x-mail::message>

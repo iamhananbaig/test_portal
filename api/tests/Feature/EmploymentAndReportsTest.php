@@ -3,6 +3,7 @@
 use App\Models\Candidate;
 use App\Models\CandidateAnswer;
 use App\Models\Category;
+use App\Models\Lookup;
 use App\Models\Question;
 use App\Models\QuestionOption;
 use App\Models\Test;
@@ -20,6 +21,14 @@ use OpenSpout\Writer\XLSX\Writer;
 beforeEach(function () {
     $this->user = User::factory()->create();
     $this->headers = ['Authorization' => 'Bearer '.auth('api')->login($this->user)];
+
+    // Departments and designations are managed lists.
+    foreach (['Finance', 'Sales'] as $d) {
+        Lookup::create(['type' => 'department', 'name' => $d]);
+    }
+    foreach (['Associate', 'Analyst', 'Clerk'] as $d) {
+        Lookup::create(['type' => 'designation', 'name' => $d]);
+    }
 
     $this->category = Category::factory()->create(['name' => 'IQ', 'is_active' => true]);
     $this->question = Question::factory()->create(['category_id' => $this->category->id, 'type' => 'mcq', 'marks' => 4, 'is_active' => true]);

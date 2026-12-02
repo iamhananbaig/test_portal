@@ -11,6 +11,7 @@ use App\Http\Requests\StoreCandidateRequest;
 use App\Http\Requests\UpdateCandidateRequest;
 use App\Http\Requests\UpdateExcelScoreRequest;
 use App\Models\Candidate;
+use App\Models\Lookup;
 use App\Models\Test;
 use App\Services\EmploymentService;
 use Illuminate\Http\JsonResponse;
@@ -97,6 +98,8 @@ class CandidateManagementController extends Controller
             'descriptive_marks' => $test->result ? (float) $test->result->descriptive_marks : null,
             'created_at' => $test->created_at,
             'submitted_at' => $test->submitted_at,
+            'pass_percent' => $test->pass_percent,
+            'passed' => $test->status === 'completed' ? $test->passed() : null,
         ]);
 
         $completedTests = $tests->filter(fn ($t) => $t['status'] === 'completed');
@@ -270,19 +273,12 @@ class CandidateManagementController extends Controller
         return response()->json(['message' => 'Test unlinked.']);
     }
 
-    /** Distinct departments and designations already in use, for form suggestions and filters. */
+    /** Active departments and designations (managed lists), for forms and filters. */
     public function meta(): JsonResponse
     {
-        $distinct = fn (string $column) => Candidate::query()
-            ->whereNotNull($column)
-            ->where($column, '!=', '')
-            ->distinct()
-            ->orderBy($column)
-            ->pluck($column);
-
         return response()->json([
-            'departments' => $distinct('department'),
-            'designations' => $distinct('designation'),
+            'departments' => Lookup::activeNames('department'),
+            'designations' => Lookup::activeNames('designation'),
         ]);
     }
 

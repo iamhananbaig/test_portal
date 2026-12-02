@@ -20,7 +20,12 @@ class QuestionController extends Controller
 
     public function index(Request $request): ResourceCollection
     {
-        $query = Question::with('category');
+        // How often the question is answered correctly in graded tests (MCQ difficulty).
+        $graded = fn ($q) => $q->whereNotNull('selected_option_id')->whereHas('test', fn ($t) => $t->whereIn('status', ['completed', 'pending_review']));
+        $query = Question::with('category')->withCount([
+            'answers as attempts_count' => $graded,
+            'answers as correct_count' => fn ($q) => $graded($q)->where('awarded_marks', '>', 0),
+        ]);
 
         if ($request->filled('category_id')) {
             $query->where('category_id', $request->input('category_id'));

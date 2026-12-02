@@ -1,6 +1,8 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { CheckCircleIcon, CopyIcon, DownloadSimpleIcon, WarningCircleIcon } from "@phosphor-icons/react"
+import { CheckCircleIcon, CopyIcon, DownloadSimpleIcon, EnvelopeSimpleIcon, WarningCircleIcon } from "@phosphor-icons/react"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Input } from "@/components/ui/input"
 
 import { ErrorAlert } from "@/components/app/shared"
 import { Button } from "@/components/ui/button"
@@ -11,21 +13,28 @@ import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { toast } from "@/lib/toast"
 import type { Person, TestProfile } from "@/lib/types"
-import { formatDateTime } from "@/lib/utils"
+import { formatDateTime, toLocalInput } from "@/lib/utils"
 import api from "@/services/api"
 
 interface BulkResult {
   candidate_id: number
   name: string
   employee_id: string | null
+  email: string | null
+  phone: string | null
   test: { id: number; test_id: string; expires_at: string } | null
   error: string | null
+  skipped?: boolean
 }
 
 /** Issue one test per selected person from a profile, then hand out the Test IDs (copy / CSV). */
 export function BulkGenerateDialog({ people, onClose }: { people: Person[]; onClose: (done: boolean) => void }) {
   const queryClient = useQueryClient()
   const [profileId, setProfileId] = React.useState("")
+  const [openedAt] = React.useState(() => Date.now())
+  const [startBy, setStartBy] = React.useState("")
+  const [force, setForce] = React.useState(false)
+  const [emailed, setEmailed] = React.useState<number | null>(null)
 
   const profiles = useQuery({
     queryKey: ["test-profiles"],
@@ -38,12 +47,33 @@ export function BulkGenerateDialog({ people, onClose }: { people: Person[]; onCl
         await api.post<{ created: number; failed: number; results: BulkResult[] }>("/tests/generate-bulk", {
           test_profile_id: Number(profileId),
           candidate_ids: people.map((p) => p.id),
+          start_by: startBy ? new Date(startBy).toISOString() : undefined,
+          force,
         })
       ).data,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["tests"] })
       queryClient.invalidateQueries({ queryKey: ["candidates"] })
       queryClient.invalidateQueries({ queryKey: ["dashboard-stats"] })
+    },
+  })
+
+  const emailAll = useMutation({
+    mutationFn: async (rows: BulkResult[]) => {
+      let sent = 0
+      for (const r of rows) {
+        try {
+          await api.post(`/tests/${r.test!.id}/send-email`, { email: r.email })
+          sent++
+        } catch {
+          /* counted as not sent */
+        }
+      }
+      return sent
+    },
+    onSuccess: (sent) => {
+      setEmailed(sent)
+      toast.success(`Emailed ${sent} Test ID${sent === 1 ? "" : "s"}`)
     },
   })
 
@@ -100,6 +130,19 @@ export function BulkGenerateDialog({ people, onClose }: { people: Person[]; onCl
               </NativeSelect>
               <FieldDescription>Profiles are the templates under Question bank → Test profiles.</FieldDescription>
             </Field>
+            <Field>
+              <FieldLabel htmlFor="bulk-start-by">Must be started by</FieldLabel>
+              <Input id="bulk-start-by" type="datetime-local" min={toLocalInput(new Date(openedAt))} value={startBy} onChange={(e) => setStartBy(e.target.value)} />
+              <FieldDescription>
+                {startBy || !profile
+                  ? "Everyone gets the same deadline."
+                  : `Default ${formatDateTime(new Date(openedAt + profile.start_window_hours * 3600_000).toISOString())} (the profile's ${profile.start_window_hours}-hour window).`}
+              </FieldDescription>
+            </Field>
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox checked={force} onCheckedChange={(on) => setForce(on === true)} />
+              Also issue to people who already have an unfinished test
+            </label>
             <div className="max-h-48 overflow-auto rounded-md border p-2 text-sm">
               {people.map((p) => (
                 <div key={p.id} className="flex justify-between gap-2 py-0.5">
@@ -131,7 +174,7 @@ export function BulkGenerateDialog({ people, onClose }: { people: Person[]; onCl
                       {r.test ? (
                         <CheckCircleIcon className="size-4 text-emerald-600 dark:text-emerald-400" />
                       ) : (
-                        <span className="flex items-center gap-1 text-xs text-destructive">
+                        <span className={r.skipped ? "flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400" : "flex items-center gap-1 text-xs text-destructive"}>
                           <WarningCircleIcon className="size-3.5" /> {r.error}
                         </span>
                       )}
@@ -155,6 +198,14 @@ export function BulkGenerateDialog({ people, onClose }: { people: Person[]; onCl
             </>
           ) : (
             <>
+              <Button
+                variant="outline"
+                disabled={!created.some((r) => r.email) || emailAll.isPending || emailed !== null}
+                onClick={() => emailAll.mutate(created.filter((r) => r.email))}
+                title="Sends each person with an email address their Test ID"
+              >
+                {emailAll.isPending ? <Spinner /> : <EnvelopeSimpleIcon />} {emailed !== null ? `Emailed ${emailed}` : `Email ${created.filter((r) => r.email).length}`}
+              </Button>
               <Button variant="outline" disabled={!created.length} onClick={copyAll}>
                 <CopyIcon /> Copy all
               </Button>

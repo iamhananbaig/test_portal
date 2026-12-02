@@ -17,7 +17,8 @@ import { useDebounce } from '@/hooks/useDebounce'
 import { useListParams } from '@/hooks/use-list-params'
 import { useServerTable } from '@/hooks/use-server-table'
 import type { Page } from '@/lib/types'
-import { formatDateTime } from '@/lib/utils'
+import { cn, formatDateTime } from '@/lib/utils'
+import { tones } from '@/components/app/tones'
 import api from '@/services/api'
 
 interface Result {
@@ -30,6 +31,8 @@ interface Result {
   submitted_at: string | null
   total_obtained: number | null
   is_finalized: boolean
+  pass_percent: number | null
+  passed: boolean | null
   left_test_count?: number
 }
 
@@ -65,6 +68,17 @@ const columns = helper.columns([
         provisional={!info.row.original.is_finalized}
       />
     ),
+  }),
+  helper.accessor('passed', {
+    header: 'Result',
+    cell: (info) =>
+      info.getValue() === null ? (
+        <span className="text-xs text-muted-foreground">{info.row.original.pass_percent === null ? 'No pass mark' : 'Not final'}</span>
+      ) : (
+        <span className={cn('inline-flex h-5 items-center rounded px-1.5 text-[0.7rem] font-semibold', info.getValue() ? tones.green : tones.red)}>
+          {info.getValue() ? 'Pass' : 'Fail'}
+        </span>
+      ),
   }),
   helper.accessor('submitted_at', { header: 'Submitted', cell: (info) => formatDateTime(info.getValue()) }),
   helper.accessor('status', { header: 'Status', cell: (info) => <StatusBadge status={info.getValue()} /> }),

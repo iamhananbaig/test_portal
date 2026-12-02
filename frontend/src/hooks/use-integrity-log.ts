@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react'
 
-type EventType = 'tab_hidden' | 'window_blur' | 'copy' | 'paste' | 'page_reload'
+type EventType = 'tab_hidden' | 'window_blur' | 'copy' | 'paste' | 'page_reload' | 'fullscreen_exit'
 
 interface IntegrityEvent {
   type: EventType
@@ -132,5 +132,8 @@ export function useIntegrityLog({
     ignoreNextBlur.current = true
   }, [])
 
-  return { allowNextBlur }
+  /** Record something the page detects itself (e.g. leaving full screen). */
+  const logEvent = useCallback((type: EventType) => record(type), [record])
+
+  return { allowNextBlur, logEvent }
 }

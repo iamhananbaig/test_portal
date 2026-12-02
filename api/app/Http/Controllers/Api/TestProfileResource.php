@@ -13,6 +13,10 @@ class TestProfileResource extends JsonResource
             'id' => $this->id,
             'name' => $this->name,
             'duration_minutes' => $this->duration_minutes,
+            'start_window_hours' => $this->start_window_hours,
+            'pass_percent' => $this->pass_percent,
+            'shuffle_options' => $this->shuffle_options,
+            'require_fullscreen' => $this->require_fullscreen,
             'categories' => $this->whenLoaded('categories', function () {
                 return $this->categories->map(fn ($cat) => [
                     'id' => $cat->id,

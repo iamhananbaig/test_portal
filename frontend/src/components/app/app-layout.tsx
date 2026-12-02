@@ -3,7 +3,9 @@ import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from "react
 import { useQuery } from "@tanstack/react-query"
 import {
   ArrowLeftIcon,
+  BuildingsIcon,
   ChartBarIcon,
+  ClockCounterClockwiseIcon,
   ChartLineUpIcon,
   ClipboardTextIcon,
   FileTextIcon,
@@ -16,6 +18,7 @@ import {
   SignOutIcon,
   SunIcon,
   UploadSimpleIcon,
+  UserGearIcon,
   UserListIcon,
   UsersIcon,
 } from "@phosphor-icons/react"
@@ -41,6 +44,8 @@ import {
 import { useSidebar } from "@/components/ui/sidebar-context"
 import { useTheme } from "@/components/theme-context"
 import { useAuth } from "@/context/useAuth"
+import { useCan } from "@/hooks/use-can"
+import { ROLES, type Permission } from "@/lib/roles"
 import api from "@/services/api"
 
 type NavItem = {
@@ -49,6 +54,8 @@ type NavItem = {
   icon: React.ComponentType
   /** Shows a count badge (e.g. tests waiting to be marked). */
   badge?: "pendingMarking"
+  /** Hidden (and blocked) unless the user's role has this permission. */
+  perm?: Permission
 }
 
 type NavGroup = { label: string; items: NavItem[] }
@@ -71,7 +78,7 @@ const navigation: NavGroup[] = [
     label: "Question bank",
     items: [
       { to: "/admin/questions", label: "Questions", icon: QuestionIcon },
-      { to: "/admin/questions/bulk-upload", label: "Bulk upload", icon: UploadSimpleIcon },
+      { to: "/admin/questions/bulk-upload", label: "Bulk upload", icon: UploadSimpleIcon, perm: "manage" },
       { to: "/admin/categories", label: "Categories", icon: FolderIcon },
       { to: "/admin/profiles", label: "Test profiles", icon: ListChecksIcon },
     ],
@@ -80,7 +87,15 @@ const navigation: NavGroup[] = [
     label: "People",
     items: [
       { to: "/admin/candidates", label: "People", icon: UsersIcon },
-      { to: "/admin/candidates/bulk-update", label: "Bulk update", icon: UserListIcon },
+      { to: "/admin/candidates/bulk-update", label: "Bulk update", icon: UserListIcon, perm: "manage" },
+      { to: "/admin/settings/lists", label: "Departments & designations", icon: BuildingsIcon, perm: "manage" },
+    ],
+  },
+  {
+    label: "Admin",
+    items: [
+      { to: "/admin/users", label: "Users", icon: UserGearIcon, perm: "admin" },
+      { to: "/admin/audit-log", label: "Audit log", icon: ClockCounterClockwiseIcon, perm: "admin" },
     ],
   },
 ]
@@ -118,13 +133,40 @@ export default function AppLayout() {
         <TopBar />
         <main className="min-w-0 flex-1 px-4 py-4 md:px-6 md:py-6">
           {/* Pages load on demand: keep the shell and show a spinner while one loads */}
-          <React.Suspense fallback={<Loading />}>
-            <Outlet />
-          </React.Suspense>
+          <RouteGuard />
         </main>
       </SidebarInset>
     </SidebarProvider>
   )
+}
+
+/** Blocks opening a section the user's role can't use (the API refuses it anyway). */
+function RouteGuard() {
+  const location = useLocation()
+  const can = useCan()
+  const item = currentItem(location.pathname)
+  const needs = item?.perm ?? requiredFor(location.pathname)
+
+  if (needs && !can(needs)) {
+    return (
+      <div className="mx-auto max-w-md py-16 text-center">
+        <h1 className="text-lg font-semibold">No access</h1>
+        <p className="mt-1 text-sm text-muted-foreground">Your role doesn't include this. Ask an administrator if you need it.</p>
+      </div>
+    )
+  }
+  return (
+    <React.Suspense fallback={<Loading />}>
+      <Outlet />
+    </React.Suspense>
+  )
+}
+
+/** Pages that change data, which aren't sidebar items themselves. */
+function requiredFor(pathname: string): Permission | undefined {
+  if (/\/(new|edit)$/.test(pathname) || pathname.endsWith('/bulk-upload')) return "manage"
+  if (/^\/admin\/marking\/\d+/.test(pathname)) return "mark"
+  return undefined
 }
 
 function AppSidebar() {
@@ -132,6 +174,10 @@ function AppSidebar() {
   const navigate = useNavigate()
   const { setOpenMobile } = useSidebar()
   const location = useLocation()
+  const can = useCan()
+  const groups = navigation
+    .map((group) => ({ ...group, items: group.items.filter((item) => !item.perm || can(item.perm)) }))
+    .filter((group) => group.items.length > 0)
 
   // Shares the dashboard's cache entry, so the badge and dashboard stay in step.
   const { data: stats } = useQuery({
@@ -159,7 +205,7 @@ function AppSidebar() {
         </div>
       </SidebarHeader>
       <SidebarContent>
-        {navigation.map((group) => (
+        {groups.map((group) => (
           <SidebarGroup key={group.label}>
             <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
             <SidebarGroupContent>
@@ -188,6 +234,7 @@ function AppSidebar() {
       <SidebarFooter>
         <div className="min-w-0 px-2 py-1 group-data-[collapsible=icon]:hidden">
           <div className="truncate text-xs font-medium">{user?.name}</div>
+          <div className="truncate text-[0.65rem] text-muted-foreground">{ROLES.find((r) => r.value === user?.role)?.label ?? "—"}</div>
           <div className="truncate text-[0.65rem] text-muted-foreground">{user?.email}</div>
         </div>
         <SidebarMenu>

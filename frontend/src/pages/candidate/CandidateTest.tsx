@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  ArrowsOutIcon,
   CheckCircleIcon,
   CircleNotchIcon,
   ClockIcon,
@@ -59,6 +60,7 @@ interface PendingAnswer {
 }
 
 interface TestData {
+  require_fullscreen?: boolean
   questions: Question[]
   remaining_seconds: number
   candidate_name: string
@@ -514,13 +516,30 @@ export default function CandidateTest() {
     return () => window.removeEventListener('keydown', onKey)
   })
 
-  const { allowNextBlur } = useIntegrityLog({
+  const { allowNextBlur, logEvent } = useIntegrityLog({
     testId,
     active: !loading && hasData && remainingSeconds > 0,
     questionNumber: () => currentIndex + 1,
     onLeftAndReturned: (seconds) =>
       toast.warning('You left the test', `Away for ${seconds < 60 ? `${seconds}s` : `${Math.round(seconds / 60)} min`}. Leaving the test window is recorded.`),
   })
+
+  const fullscreenRequired = Boolean(data?.require_fullscreen) && remainingSeconds > 0
+  const [isFullscreen, setIsFullscreen] = useState(() => Boolean(document.fullscreenElement))
+  useEffect(() => {
+    if (!fullscreenRequired) return
+    const onChange = () => {
+      const now = Boolean(document.fullscreenElement)
+      setIsFullscreen(now)
+      if (!now) logEvent('fullscreen_exit')
+    }
+    document.addEventListener('fullscreenchange', onChange)
+    return () => document.removeEventListener('fullscreenchange', onChange)
+  }, [fullscreenRequired, logEvent])
+
+  const enterFullscreen = () => {
+    document.documentElement.requestFullscreen?.().catch(() => toast.error('Full screen was blocked', 'Allow full screen for this site, then try again.'))
+  }
 
   if (loading) return <Loading label="Loading your test…" />
 
@@ -666,7 +685,22 @@ export default function CandidateTest() {
           </SheetContent>
         </Sheet>
 
-        <main className="min-w-0 flex-1 px-4 py-6 md:px-8">
+        <main className="relative min-w-0 flex-1 px-4 py-6 md:px-8">
+          {fullscreenRequired && !isFullscreen && (
+            // The questions stay hidden until the test is back in full screen; the timer keeps running.
+            <div className="absolute inset-0 z-20 flex items-start justify-center bg-background/95 px-4 pt-24 backdrop-blur-md">
+              <div className="max-w-sm rounded-xl border bg-card p-6 text-center shadow-sm">
+                <ArrowsOutIcon className="mx-auto mb-3 size-8 text-primary" />
+                <h2 className="font-semibold">This test runs in full screen</h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Questions are hidden until you return to full screen. Leaving full screen is recorded. Your timer keeps running.
+                </p>
+                <Button className="mt-4" onClick={enterFullscreen}>
+                  <ArrowsOutIcon /> Enter full screen
+                </Button>
+              </div>
+            </div>
+          )}
           <div className="mx-auto max-w-3xl">
             <div className="mb-3 flex items-center justify-between gap-2">
               <div className="text-sm">

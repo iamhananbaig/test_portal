@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
-import { usePeopleMeta } from "@/hooks/use-people-meta"
+import { LookupSelect } from "@/components/app/lookup-select"
 import { errorMessage, fieldErrors } from "@/lib/errors"
 import { toast } from "@/lib/toast"
 import { LEAVING_REASONS, type LeavingReason, type Person } from "@/lib/types"
@@ -32,7 +32,6 @@ function useInvalidatePerson(id: number) {
  */
 export function EmploymentDialog({ person, mode, onClose }: { person: Person; mode: "hire" | "confirm"; onClose: () => void }) {
   const invalidate = useInvalidatePerson(person.id)
-  const meta = usePeopleMeta()
   const [date, setDate] = React.useState(today())
   const [employeeId, setEmployeeId] = React.useState(person.employee_id ?? "")
   const [department, setDepartment] = React.useState(person.department ?? "")
@@ -99,13 +98,11 @@ export function EmploymentDialog({ person, mode, onClose }: { person: Person; mo
             <div className="grid gap-4 sm:grid-cols-2">
               <Field>
                 <FieldLabel htmlFor="emp-dept">Department</FieldLabel>
-                <Input id="emp-dept" list="emp-dept-options" value={department} onChange={(e) => setDepartment(e.target.value)} />
-                <datalist id="emp-dept-options">{meta.data?.departments.map((d) => <option key={d} value={d} />)}</datalist>
+                <LookupSelect id="emp-dept" type="department" value={department} onChange={setDepartment} />
               </Field>
               <Field>
                 <FieldLabel htmlFor="emp-desig">Designation</FieldLabel>
-                <Input id="emp-desig" list="emp-desig-options" value={designation} onChange={(e) => setDesignation(e.target.value)} />
-                <datalist id="emp-desig-options">{meta.data?.designations.map((d) => <option key={d} value={d} />)}</datalist>
+                <LookupSelect id="emp-desig" type="designation" value={designation} onChange={setDesignation} />
               </Field>
             </div>
             <Field data-invalid={Boolean(errors.cnic)}>

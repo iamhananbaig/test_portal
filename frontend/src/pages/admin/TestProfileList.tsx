@@ -5,6 +5,7 @@ import { useTable } from '@tanstack/react-table'
 import { DotsThreeIcon, PencilSimpleIcon, PlayIcon, PlusIcon, TrashIcon, WarningIcon } from '@phosphor-icons/react'
 
 import { PageHeader } from '@/components/app/app-layout'
+import { Can } from '@/components/app/can'
 import { ConfirmDialog } from '@/components/app/confirm-dialog'
 import { DataTable } from '@/components/app/data-table'
 import { columnHelper, features } from '@/components/app/data-table-columns'
@@ -140,9 +141,11 @@ export default function TestProfileList() {
         title="Test profiles"
         description="Reusable test templates: how many questions from each category, and the time allowed. Pick one when creating a test."
       >
+        <Can perm="manage">
         <Button size="sm" nativeButton={false} render={<Link to="/admin/profiles/new" />}>
           <PlusIcon /> New profile
         </Button>
+        </Can>
       </PageHeader>
 
       <ErrorAlert error={query.error} />

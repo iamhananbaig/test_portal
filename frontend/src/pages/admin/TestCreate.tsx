@@ -19,15 +19,24 @@ import { useCategories } from '@/hooks/use-categories'
 import { categoryRowProblems, type CategoryRow } from '@/lib/category-rows'
 import { fieldErrors } from '@/lib/errors'
 import type { CandidateOption, TestProfile } from '@/lib/types'
-import { formatCnic, formatDateTime } from '@/lib/utils'
+import { formatCnic, formatDateTime, toLocalInput } from '@/lib/utils'
+import { ShareTest } from '@/components/app/share-test'
+import { Switch } from '@/components/ui/switch'
+import axios from 'axios'
 import api from '@/services/api'
 
 interface GeneratedTest {
+  id: number
   test_id: string
   candidate_name: string
   duration_minutes: number
   total_marks: number
   expires_at: string
+}
+
+interface ActiveTestConflict {
+  message: string
+  active_test: { id: number; test_id: string; status: string }
 }
 
 const CUSTOM = ''
@@ -44,6 +53,12 @@ export default function TestCreate() {
   const [candidateName, setCandidateName] = useState('')
   const [candidateCnic, setCandidateCnic] = useState('')
   const [duration, setDuration] = useState('30')
+  const [startBy, setStartBy] = useState('')
+  // "Now" for default deadlines, fixed when the page opens so renders stay stable.
+  const [openedAt] = useState(() => Date.now())
+  const [passPercent, setPassPercent] = useState('')
+  const [shuffle, setShuffle] = useState(true)
+  const [fullscreen, setFullscreen] = useState(false)
   const [rows, setRows] = useState<CategoryRow[]>([{ category_id: '', count: '' }])
   const [showProblems, setShowProblems] = useState(false)
   const [created, setCreated] = useState<GeneratedTest | null>(null)
@@ -74,17 +89,21 @@ export default function TestCreate() {
   const problems = categoryRowProblems(effectiveRows, categories.data ?? [])
 
   const generate = useMutation({
-    mutationFn: async () => {
+    mutationFn: async ({ force = false }: { force?: boolean } = {}) => {
       const candidate = {
         candidate_name: nameValue.trim(),
         candidate_cnic: cnicValue.trim() || null,
         candidate_id: chosen?.id,
       }
+      const common = { ...candidate, force, start_by: startBy ? new Date(startBy).toISOString() : undefined }
       const payload = profile
-        ? { ...candidate, test_profile_id: profile.id }
+        ? { ...common, test_profile_id: profile.id }
         : {
-            ...candidate,
+            ...common,
             duration_minutes: Number(duration),
+            pass_percent: passPercent === '' ? null : Number(passPercent),
+            shuffle_options: shuffle,
+            require_fullscreen: fullscreen,
             categories: rows.map((r) => ({ category_id: Number(r.category_id), count: Number(r.count) })),
           }
       return (await api.post<{ data: GeneratedTest }>('/tests/generate', payload)).data.data
@@ -108,6 +127,10 @@ export default function TestCreate() {
   }
 
   const errors = fieldErrors(generate.error)
+  const conflict =
+    axios.isAxiosError(generate.error) && generate.error.response?.status === 409 ? (generate.error.response.data as ActiveTestConflict) : null
+  const windowHours = profile?.start_window_hours ?? 24
+  const defaultStartBy = new Date(openedAt + windowHours * 3600_000)
   // CNIC is optional: hiring tests often happen before it's collected.
   const missingCandidate = !nameValue.trim()
   const badCnic = cnicValue !== '' && !/^\d{5}-\d{7}-\d$/.test(cnicValue)
@@ -119,14 +142,27 @@ export default function TestCreate() {
         description="Issue a test to a candidate. They sign in with the Test ID it gives you."
         back={{ to: '/admin/tests', label: 'Tests' }}
       />
-      <ErrorAlert error={generate.error && !Object.keys(errors).length ? generate.error : null} />
+      <ErrorAlert error={generate.error && !conflict && !Object.keys(errors).length ? generate.error : null} />
+      {conflict && (
+        <div className="mb-4 flex max-w-2xl flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">
+          <span>{conflict.message} Issue another one anyway?</span>
+          <span className="flex gap-2">
+            <Button size="sm" variant="outline" nativeButton={false} render={<Link to={`/admin/tests/${conflict.active_test.id}`} />}>
+              Open {conflict.active_test.test_id}
+            </Button>
+            <Button size="sm" disabled={generate.isPending} onClick={() => generate.mutate({ force: true })}>
+              Create anyway
+            </Button>
+          </span>
+        </div>
+      )}
 
       <form
         className="grid max-w-2xl gap-4"
         onSubmit={(e) => {
           e.preventDefault()
           setShowProblems(true)
-          if (!problems.length && !missingCandidate && !badCnic) generate.mutate()
+          if (!problems.length && !missingCandidate && !badCnic) generate.mutate({})
         }}
       >
         <Card>
@@ -217,6 +253,47 @@ export default function TestCreate() {
           </CardContent>
         </Card>
 
+        <Card>
+          <CardHeader>
+            <CardTitle>Rules</CardTitle>
+            <CardDescription>{profile ? `From the “${profile.name}” profile, except the start-by time.` : 'For this test only.'}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <FieldGroup>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="start-by">Must be started by</FieldLabel>
+                  <Input id="start-by" type="datetime-local" min={toLocalInput(new Date(openedAt))} value={startBy} onChange={(e) => setStartBy(e.target.value)} />
+                  <FieldDescription>
+                    {startBy ? 'Custom deadline.' : `Default ${formatDateTime(defaultStartBy.toISOString())} (${windowHours} hours).`} Can be extended later.
+                  </FieldDescription>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="pass-mark">Pass mark %</FieldLabel>
+                  <Input
+                    id="pass-mark"
+                    type="number"
+                    min={0}
+                    max={100}
+                    placeholder="None"
+                    value={profile ? (profile.pass_percent !== null ? String(profile.pass_percent) : '') : passPercent}
+                    readOnly={Boolean(profile)}
+                    onChange={(e) => setPassPercent(e.target.value)}
+                  />
+                </Field>
+              </div>
+              <label className="flex items-center gap-3 text-sm">
+                <Switch checked={profile ? profile.shuffle_options : shuffle} disabled={Boolean(profile)} onCheckedChange={setShuffle} />
+                Shuffle answer options per candidate
+              </label>
+              <label className="flex items-center gap-3 text-sm">
+                <Switch checked={profile ? profile.require_fullscreen : fullscreen} disabled={Boolean(profile)} onCheckedChange={setFullscreen} />
+                Require full screen (leaving it hides the test and is recorded)
+              </label>
+            </FieldGroup>
+          </CardContent>
+        </Card>
+
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={() => navigate('/admin/tests')}>
             Cancel
@@ -241,6 +318,17 @@ export default function TestCreate() {
                 <span className="font-mono text-2xl font-semibold tracking-widest">{created.test_id}</span>
                 <CopyButton value={created.test_id} label="Copy test ID" />
               </div>
+              <ShareTest
+                test={{
+                  id: created.id,
+                  test_id: created.test_id,
+                  candidate_name: created.candidate_name,
+                  duration_minutes: created.duration_minutes,
+                  expires_at: created.expires_at,
+                  candidate_email: chosen?.email ?? null,
+                  candidate_phone: chosen?.phone ?? null,
+                }}
+              />
               <dl className="grid grid-cols-2 gap-2 text-sm">
                 <div>
                   <dt className="text-xs text-muted-foreground">Must be started by</dt>

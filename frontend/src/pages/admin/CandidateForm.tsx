@@ -19,7 +19,7 @@ import { EMPLOYMENT_STATUSES, LEAVING_REASONS, type Person } from '@/lib/types'
 import { formatCnic } from '@/lib/utils'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Card as SectionCard, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { usePeopleMeta } from '@/hooks/use-people-meta'
+import { LookupSelect } from '@/components/app/lookup-select'
 import api from '@/services/api'
 
 const candidateSchema = z.object({
@@ -73,7 +73,6 @@ export default function CandidateForm() {
       department: '', designation: '', hired_on: '', confirmed_on: '', left_on: '', leaving_reason: 'resigned', leaving_remarks: '',
     },
   })
-  const meta = usePeopleMeta()
   const status = useWatch({ control, name: 'employment_status' })
   const employeeId = useWatch({ control, name: 'employee_id' })
 
@@ -264,17 +263,11 @@ export default function CandidateForm() {
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field>
                   <FieldLabel htmlFor="department">Department (optional)</FieldLabel>
-                  <Input id="department" list="department-options" placeholder="e.g. Finance" {...register('department')} />
-                  <datalist id="department-options">
-                    {meta.data?.departments.map((d) => <option key={d} value={d} />)}
-                  </datalist>
+                  <Controller control={control} name="department" render={({ field }) => <LookupSelect id="department" type="department" value={field.value} onChange={field.onChange} />} />
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="designation">Designation (optional)</FieldLabel>
-                  <Input id="designation" list="designation-options" placeholder="e.g. Audit Associate" {...register('designation')} />
-                  <datalist id="designation-options">
-                    {meta.data?.designations.map((d) => <option key={d} value={d} />)}
-                  </datalist>
+                  <Controller control={control} name="designation" render={({ field }) => <LookupSelect id="designation" type="designation" value={field.value} onChange={field.onChange} />} />
                 </Field>
               </div>
               {status === 'candidate' && employeeId.trim() !== '' && (

@@ -8,6 +8,7 @@ use App\Models\Question;
 use App\Models\Test;
 use App\Models\TestProfile;
 use App\Models\TestQuestion;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 class TestGenerationService
@@ -19,8 +20,10 @@ class TestGenerationService
         int $durationMinutes,
         ?int $testProfileId = null,
         ?int $candidateId = null,
+        array $settings = [],
     ): Test {
         $this->validateCategories($categoryConfig);
+        $shuffle = $settings['shuffle_options'] ?? true;
 
         $totalMarks = 0;
         $testQuestions = [];
@@ -57,18 +60,15 @@ class TestGenerationService
                     'question_type' => $question->type,
                     'question_marks' => $question->marks,
                     'question_image_path' => $question->image_path,
-                    'options_snapshot' => $question->options->map(fn ($opt) => [
-                        'id' => $opt->id,
-                        'label' => $opt->label,
-                        'text' => $opt->text,
-                        'image_path' => $opt->image_path,
-                        'is_correct' => $opt->is_correct,
-                    ])->values()->all(),
+                    'options_snapshot' => $this->snapshotOptions($question->options, $shuffle),
                 ];
             }
         }
 
-        return DB::transaction(function () use ($candidateName, $candidateCnic, $candidateId, $durationMinutes, $totalMarks, $testQuestions) {
+        // Start window: an explicit "start by" time, else 24 hours from now.
+        $startBy = isset($settings['start_by']) ? Carbon::parse($settings['start_by']) : now()->addHours(24);
+
+        return DB::transaction(function () use ($candidateName, $candidateCnic, $candidateId, $durationMinutes, $totalMarks, $testQuestions, $startBy, $settings) {
             $testId = $this->generateUniqueId();
 
             $test = Test::create([
@@ -78,9 +78,11 @@ class TestGenerationService
                 'candidate_id' => $candidateId,
                 'duration_minutes' => $durationMinutes,
                 'total_marks' => $totalMarks,
+                'pass_percent' => $settings['pass_percent'] ?? null,
+                'require_fullscreen' => (bool) ($settings['require_fullscreen'] ?? false),
                 'status' => 'ready',
                 'created_at' => now(),
-                'expires_at' => now()->addHour(),
+                'expires_at' => $startBy,
             ]);
 
             foreach ($testQuestions as $tq) {
@@ -96,6 +98,7 @@ class TestGenerationService
         string $candidateName,
         ?string $candidateCnic,
         ?int $candidateId = null,
+        ?\DateTimeInterface $startBy = null,
     ): Test {
         $categoryConfig = $profile->categories->map(fn ($cat) => [
             'category_id' => $cat->category_id,
@@ -109,7 +112,33 @@ class TestGenerationService
             $profile->duration_minutes,
             $profile->id,
             $candidateId,
+            [
+                'start_by' => $startBy ?? now()->addHours($profile->start_window_hours ?: 24),
+                'pass_percent' => $profile->pass_percent,
+                'shuffle_options' => $profile->shuffle_options,
+                'require_fullscreen' => $profile->require_fullscreen,
+            ],
         );
+    }
+
+    /**
+     * Option snapshot for one question. With shuffling, the options are put in a random order and
+     * relabelled A–D, so each candidate sees a different order; grading is by option ID, not label.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function snapshotOptions($options, bool $shuffle): array
+    {
+        $ordered = $shuffle ? $options->shuffle() : $options->sortBy('label');
+        $labels = range('A', 'Z');
+
+        return $ordered->values()->map(fn ($opt, $i) => [
+            'id' => $opt->id,
+            'label' => $shuffle ? $labels[$i] : $opt->label,
+            'text' => $opt->text,
+            'image_path' => $opt->image_path,
+            'is_correct' => $opt->is_correct,
+        ])->all();
     }
 
     private function validateCategories(array $categoryConfig): void

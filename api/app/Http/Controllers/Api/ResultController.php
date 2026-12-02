@@ -114,6 +114,13 @@ class ResultController extends Controller
                 'started_at' => $test->started_at,
                 'submitted_at' => $test->submitted_at,
                 'submission_method' => $test->submission_method,
+                'pass_percent' => $test->pass_percent,
+                'passed' => $test->passed(),
+                'require_fullscreen' => (bool) $test->require_fullscreen,
+                'invited_at' => $test->invited_at,
+                'candidate_id' => $test->candidate_id,
+                'candidate_email' => $test->candidate?->email,
+                'candidate_phone' => $test->candidate?->phone,
                 'expires_at' => $test->expires_at,
                 'remaining_seconds' => $test->status === 'in_progress' && $test->expires_at
                     ? max(0, (int) now()->diffInSeconds($test->expires_at, false))
@@ -191,6 +198,7 @@ class ResultController extends Controller
             'copies' => $events->where('type', TestEvent::COPY)->count(),
             'pastes' => $events->where('type', TestEvent::PASTE)->count(),
             'reloads' => $events->where('type', TestEvent::PAGE_RELOAD)->count(),
+            'fullscreen_exits' => $events->where('type', TestEvent::FULLSCREEN_EXIT)->count(),
             'events' => $events->map(fn (TestEvent $e) => [
                 'id' => $e->id,
                 'type' => $e->type,

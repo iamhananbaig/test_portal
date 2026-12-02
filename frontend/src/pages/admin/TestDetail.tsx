@@ -5,6 +5,16 @@ import { BroadcastIcon, CheckIcon, ClockIcon, FlagIcon, HourglassIcon, PencilLin
 
 import { PageHeader } from '@/components/app/app-layout'
 import { CopyButton } from '@/components/app/copy-button'
+import { ShareTest } from '@/components/app/share-test'
+import { tones } from '@/components/app/tones'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Field, FieldLabel } from '@/components/ui/field'
+import { Input } from '@/components/ui/input'
+import { Spinner } from '@/components/ui/spinner'
+import { useCan } from '@/hooks/use-can'
+import { errorMessage } from '@/lib/errors'
+import { toast } from '@/lib/toast'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { IntegrityCard, type Integrity } from '@/components/app/integrity-card'
 import { ZoomableImage } from '@/components/app/image-lightbox'
 import { Score } from '@/components/app/score'
@@ -13,7 +23,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { cn, formatDateTime, formatMarks, percent } from '@/lib/utils'
+import { cn, formatDateTime, formatMarks, percent, toLocalInput } from '@/lib/utils'
 import api from '@/services/api'
 
 interface TestInfo {
@@ -28,6 +38,13 @@ interface TestInfo {
   submitted_at: string | null
   submission_method: string | null
   expires_at: string | null
+  pass_percent: number | null
+  passed: boolean | null
+  require_fullscreen: boolean
+  invited_at: string | null
+  candidate_id: number | null
+  candidate_email: string | null
+  candidate_phone: string | null
   /** Seconds left at the moment of the request; only while in progress. */
   remaining_seconds: number | null
 }
@@ -109,6 +126,7 @@ function elapsed(from: string | null, to: string | null): string {
 export default function TestDetail() {
   const { id } = useParams<{ id: string }>()
   const { pathname } = useLocation()
+  const can = useCan()
   const [filter, setFilter] = useState<Filter>('all')
 
   const query = useQuery({
@@ -147,11 +165,16 @@ export default function TestDetail() {
             </span>
             <span>· {test.candidate_cnic}</span>
             <StatusBadge status={test.status} />
+            {test.passed !== null && (
+              <span className={cn('inline-flex h-5 items-center rounded px-1.5 text-[0.7rem] font-semibold', test.passed ? tones.green : tones.red)}>
+                {test.passed ? 'Passed' : 'Failed'} · pass mark {formatMarks(test.pass_percent)}%
+              </span>
+            )}
           </span>
         }
         back={back}
       >
-        {pending && (
+        {pending && can('mark') && (
           <Button size="sm" nativeButton={false} render={<Link to={`/admin/marking/${test.id}`} />}>
             <PencilLineIcon /> Mark descriptive answers
           </Button>
@@ -396,27 +419,87 @@ function LiveProgress({ test, progress, fetchedAt }: { test: TestInfo; progress:
   )
 }
 
-/** A test that hasn't been started (or expired unstarted). */
+/** A test that hasn't been started (or expired unstarted): start-by deadline, extend, and send the Test ID. */
 function NotStarted({ test }: { test: TestInfo }) {
+  const can = useCan()
   const expired = test.status === 'expired'
+  const [extending, setExtending] = useState(false)
+
   return (
     <Card className="mb-4">
-      <CardContent className="flex flex-wrap items-center gap-3">
-        <HourglassIcon className="size-6 text-muted-foreground" />
-        <div className="flex-1">
-          <div className="font-medium">{expired ? 'Expired before it was started' : 'Waiting for the candidate to start'}</div>
-          <div className="text-sm text-muted-foreground">
-            {expired
-              ? `The start window ended ${formatDateTime(test.expires_at)}. Create a new test if they still need one.`
-              : `They have until ${formatDateTime(test.expires_at)} to start. Once started they get ${test.duration_minutes} minutes.`}
+      <CardContent className="grid gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <HourglassIcon className="size-6 text-muted-foreground" />
+          <div className="flex-1">
+            <div className="font-medium">{expired ? 'Expired before it was started' : 'Waiting for the candidate to start'}</div>
+            <div className="text-sm text-muted-foreground">
+              {expired
+                ? `The start window ended ${formatDateTime(test.expires_at)}. Extend it to let them start.`
+                : `They have until ${formatDateTime(test.expires_at)} to start. Once started they get ${test.duration_minutes} minutes.`}
+            </div>
           </div>
+          {can('manage') && (
+            <Button size="sm" variant={expired ? 'default' : 'outline'} onClick={() => setExtending(true)}>
+              <ClockIcon /> {expired ? 'Reopen / extend' : 'Extend'}
+            </Button>
+          )}
         </div>
-        {expired && (
-          <Button size="sm" variant="outline" nativeButton={false} render={<Link to="/admin/tests/new" />}>
-            Create a new test
-          </Button>
-        )}
+        {!expired && can('manage') && <ShareTest test={test} />}
       </CardContent>
+      {extending && <ExtendDialog test={test} onClose={() => setExtending(false)} />}
     </Card>
+  )
+}
+
+function ExtendDialog({ test, onClose }: { test: TestInfo; onClose: () => void }) {
+  const queryClient = useQueryClient()
+  const [openedAt] = useState(() => Date.now())
+  const [value, setValue] = useState(() => toLocalInput(new Date(Math.max(openedAt, new Date(test.expires_at ?? openedAt).getTime()) + 24 * 3600_000)))
+
+  const extend = useMutation({
+    mutationFn: () => api.post(`/tests/${test.id}/extend`, { start_by: new Date(value).toISOString() }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['result', String(test.id)] })
+      queryClient.invalidateQueries({ queryKey: ['tests'] })
+      toast.success('Start window extended', `${test.test_id} can be started until ${formatDateTime(new Date(value).toISOString())}.`)
+      onClose()
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+
+  const quick = (hours: number) => setValue(toLocalInput(new Date(openedAt + hours * 3600_000)))
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Extend {test.test_id}</DialogTitle>
+          <DialogDescription>Give {test.candidate_name} more time to start. The test itself still lasts {test.duration_minutes} minutes once started.</DialogDescription>
+        </DialogHeader>
+        <Field>
+          <FieldLabel htmlFor="extend-to">Must be started by</FieldLabel>
+          <Input id="extend-to" type="datetime-local" min={toLocalInput(new Date(openedAt))} value={value} onChange={(e) => setValue(e.target.value)} />
+        </Field>
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            ['+1 day', 24],
+            ['+3 days', 72],
+            ['+1 week', 168],
+          ].map(([label, hours]) => (
+            <Button key={label} size="xs" variant="outline" onClick={() => quick(Number(hours))}>
+              {label}
+            </Button>
+          ))}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button disabled={extend.isPending || !value} onClick={() => extend.mutate()}>
+            {extend.isPending && <Spinner />} Extend
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }

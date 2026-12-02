@@ -28,8 +28,8 @@ class HireCandidateRequest extends FormRequest
         return [
             $this->dateField() => ['required', 'date'],
             'employee_id' => ['nullable', 'string', 'max:50', Rule::unique('candidates', 'employee_id')->ignore($candidate)],
-            'department' => ['nullable', 'string', 'max:255'],
-            'designation' => ['nullable', 'string', 'max:255'],
+            'department' => ['nullable', 'string', 'max:255', Rule::exists('lookups', 'name')->where('type', 'department')],
+            'designation' => ['nullable', 'string', 'max:255', Rule::exists('lookups', 'name')->where('type', 'designation')],
             'cnic' => ['nullable', 'string', 'regex:/^\d{5}-\d{7}-\d$/', Rule::unique('candidates', 'cnic')->ignore($candidate)],
         ];
     }
@@ -43,6 +43,8 @@ class HireCandidateRequest extends FormRequest
     public function messages(): array
     {
         return [
+            'department.exists' => 'Choose a department from the list (add new ones under Settings → Departments).',
+            'designation.exists' => 'Choose a designation from the list (add new ones under Settings → Designations).',
             'cnic.regex' => 'CNIC must look like 35202-1234567-1.',
             'employee_id.unique' => 'Another person already has this employee ID.',
         ];
