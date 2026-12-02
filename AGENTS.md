@@ -38,6 +38,10 @@ cd api && composer dev
 cd frontend && npm run dev
 ```
 
+### Docker (deployment)
+
+`docker compose up -d --wait` from the repo root, configured by a root `.env` (copy `.env.docker.example`). Same layout as ifrs16: `web` (nginx + SPA, `127.0.0.1:5053`), `app` (PHP-FPM), `queue`, `scheduler`, optional `cloudflared` (`--profile tunnel`). Prod uses native MySQL over its unix socket; with MySQL in a container (dev), add `docker-compose.mysql-container.yml` via `COMPOSE_FILE`. Containers never seed — create admins with `php artisan app:create-admin <email>`. Full guide: `deploy/DEPLOY.md`.
+
 ### Tests (backend only)
 
 ```bash

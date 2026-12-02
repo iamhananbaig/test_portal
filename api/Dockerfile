@@ -1,17 +1,29 @@
-FROM composer:2 AS build
-WORKDIR /app
-COPY api/composer.json api/composer.lock ./
-RUN composer install --no-dev --optimize-autoloader --no-interaction --no-scripts
-COPY api/ .
+# Laravel API on PHP-FPM 8.4. The same image runs the queue worker and the scheduler.
+FROM php:8.4-fpm-alpine
 
-FROM dunglas/frankenphp:1-php8.4
-WORKDIR /app
-COPY --from=build /app /app
-RUN install-php-extensions pcntl pdo_mysql mbstring bcmath gd zip
-RUN rm -f bootstrap/cache/packages.php bootstrap/cache/services.php
-RUN chown -R www-data:www-data storage bootstrap/cache
-COPY api/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh
-ENTRYPOINT ["docker-entrypoint.sh"]
-EXPOSE 80
-CMD ["php", "artisan", "octane:frankenphp", "--host=0.0.0.0", "--port=80"]
+# Extensions: pdo_mysql (DB), zip (OpenSpout xlsx), intl, bcmath, pcntl (queue worker signals), opcache
+RUN apk add --no-cache tzdata icu-libs libzip \
+    && apk add --no-cache --virtual .build-deps $PHPIZE_DEPS icu-dev libzip-dev linux-headers \
+    && docker-php-ext-install -j"$(nproc)" pdo_mysql zip intl bcmath pcntl opcache \
+    && apk del .build-deps
+COPY --from=composer:2.8.12 /usr/bin/composer /usr/local/bin/composer
+
+WORKDIR /var/www/html
+ENV COMPOSER_ALLOW_SUPERUSER=1
+
+# Dependencies first (cached unless composer.lock changes)
+COPY composer.json composer.lock ./
+RUN composer install --no-dev --no-interaction --no-progress --no-scripts --no-autoloader --prefer-dist
+
+COPY . .
+RUN composer dump-autoload --no-dev --optimize --classmap-authoritative \
+    && php artisan package:discover --ansi \
+    && mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs storage/app/public \
+    && chown -R www-data:www-data storage bootstrap/cache
+
+COPY docker/php.ini /usr/local/etc/php/conf.d/zz-app.ini
+COPY docker/entrypoint.sh /usr/local/bin/entrypoint
+RUN chmod +x /usr/local/bin/entrypoint
+
+ENTRYPOINT ["entrypoint"]
+CMD ["php-fpm"]
