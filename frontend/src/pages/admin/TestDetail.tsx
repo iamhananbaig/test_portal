@@ -1,9 +1,10 @@
-import { useState } from 'react'
-import { Link, useParams } from 'react-router'
+import { useEffect, useState } from 'react'
+import { Link, useLocation, useParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
-import { CheckIcon, PencilLineIcon, XIcon } from '@phosphor-icons/react'
+import { BroadcastIcon, CheckIcon, ClockIcon, FlagIcon, HourglassIcon, PencilLineIcon, XIcon } from '@phosphor-icons/react'
 
 import { PageHeader } from '@/components/app/app-layout'
+import { CopyButton } from '@/components/app/copy-button'
 import { ZoomableImage } from '@/components/app/image-lightbox'
 import { Score } from '@/components/app/score'
 import { ErrorAlert, Loading, Stat, StatusBadge } from '@/components/app/shared'
@@ -25,6 +26,19 @@ interface TestInfo {
   started_at: string | null
   submitted_at: string | null
   submission_method: string | null
+  expires_at: string | null
+  /** Seconds left at the moment of the request; only while in progress. */
+  remaining_seconds: number | null
+}
+
+interface Progress {
+  total: number
+  answered: number
+  provisional_mcq_marks: number
+  provisional_correct: number
+  mcq_total_marks: number
+  flagged: number
+  last_activity_at: string | null
 }
 
 interface ResultInfo {
@@ -61,10 +75,13 @@ interface Question {
   descriptive_answer: string | null
   answer_image_path: string | null
   awarded_marks: number | null
+  is_flagged: boolean
+  answered_at: string | null
 }
 
 interface ResultResponse {
   test: TestInfo
+  progress: Progress
   result: ResultInfo | null
   category_breakdown: CategoryBreakdown[]
   questions: Question[]
@@ -87,13 +104,17 @@ function elapsed(from: string | null, to: string | null): string {
   return mins >= 60 ? `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, '0')}m` : `${mins} min`
 }
 
-export default function ResultDetail() {
+export default function TestDetail() {
   const { id } = useParams<{ id: string }>()
+  const { pathname } = useLocation()
   const [filter, setFilter] = useState<Filter>('all')
 
   const query = useQuery({
     queryKey: ['result', id],
     queryFn: async () => (await api.get<ResultResponse>(`/results/${id}`)).data,
+    // While the candidate is answering, refresh every 10 s so progress is live.
+    refetchInterval: (q) => (q.state.data?.test.status === 'in_progress' ? 10_000 : false),
+    refetchIntervalInBackground: false,
   })
 
   if (query.isPending) return <Loading />
@@ -107,6 +128,10 @@ export default function ResultDetail() {
     filter === 'all' ? true : filter === 'wrong' ? outcomes[i] === 'wrong' : filter === 'unanswered' ? outcomes[i] === 'unanswered' : q.type === 'descriptive',
   )
   const pending = test.status === 'pending_review'
+  const live = test.status === 'in_progress'
+  const notStarted = test.status === 'ready' || test.status === 'expired'
+  const finished = !live && !notStarted
+  const back = pathname.startsWith('/admin/results') ? { to: '/admin/results', label: 'Results' } : { to: '/admin/tests', label: 'Tests' }
 
   return (
     <>
@@ -114,12 +139,15 @@ export default function ResultDetail() {
         title={test.candidate_name}
         description={
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="font-mono">{test.test_id}</span>
+            <span className="inline-flex items-center gap-0.5 font-mono">
+              {test.test_id}
+              <CopyButton value={test.test_id} label="Copy test ID" />
+            </span>
             <span>· {test.candidate_cnic}</span>
             <StatusBadge status={test.status} />
           </span>
         }
-        back={{ to: '/admin/results', label: 'Results' }}
+        back={back}
       >
         {pending && (
           <Button size="sm" nativeButton={false} render={<Link to={`/admin/marking/${test.id}`} />}>
@@ -128,6 +156,10 @@ export default function ResultDetail() {
         )}
       </PageHeader>
 
+      {live && <LiveProgress test={test} progress={query.data.progress} fetchedAt={query.dataUpdatedAt} />}
+      {notStarted && <NotStarted test={test} />}
+
+      {finished && (
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
         <Stat
           label={pending ? 'Score so far' : 'Score'}
@@ -144,8 +176,9 @@ export default function ResultDetail() {
           hint={formatDateTime(test.submitted_at)}
         />
       </div>
+      )}
 
-      {categories.length > 0 && (
+      {finished && categories.length > 0 && (
         <Card className="mb-4">
           <CardHeader>
             <CardTitle>By category</CardTitle>
@@ -170,7 +203,7 @@ export default function ResultDetail() {
       )}
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold">Answers</h2>
+        <h2 className="text-sm font-semibold">{notStarted ? 'Questions in this test' : live ? 'Answers so far' : 'Answers'}</h2>
         <Tabs value={filter} onValueChange={(v) => setFilter(v as Filter)}>
           <TabsList>
             <TabsTrigger value="all">All {questions.length}</TabsTrigger>
@@ -190,10 +223,16 @@ export default function ResultDetail() {
             <Card key={q.question_id} size="sm">
               <CardContent className="grid gap-2">
                 <div className="flex items-start justify-between gap-3">
-                  <div className="text-xs text-muted-foreground">
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     Q{n} · {q.category}
+                    {q.is_flagged && (
+                      <span className="inline-flex items-center gap-0.5 text-amber-700 dark:text-amber-400">
+                        <FlagIcon weight="fill" className="size-3" /> flagged
+                      </span>
+                    )}
+                    {live && q.answered_at && <span>· saved {formatDateTime(q.answered_at)}</span>}
                   </div>
-                  <OutcomeLabel outcome={o} awarded={q.awarded_marks} max={q.marks} />
+                  {!notStarted && <OutcomeLabel outcome={o} awarded={q.awarded_marks} max={q.marks} live={live} />}
                 </div>
                 <p className="text-sm whitespace-pre-wrap">{q.text}</p>
                 {q.image_path && <ZoomableImage src={`/storage/${q.image_path}`} alt="Question image" className="max-h-48" />}
@@ -242,7 +281,7 @@ export default function ResultDetail() {
   )
 }
 
-function OutcomeLabel({ outcome, awarded, max }: { outcome: Outcome; awarded: number | null; max: number }) {
+function OutcomeLabel({ outcome, awarded, max, live }: { outcome: Outcome; awarded: number | null; max: number; live?: boolean }) {
   const marks = (
     <span className="tabular-nums">
       {awarded === null ? '—' : formatMarks(awarded)} / {formatMarks(max)}
@@ -258,11 +297,121 @@ function OutcomeLabel({ outcome, awarded, max }: { outcome: Outcome; awarded: nu
     correct: 'Correct',
     wrong: 'Wrong',
     unanswered: 'Not answered',
-    descriptive: awarded === null ? 'Not marked yet' : 'Marked',
+    descriptive: awarded === null ? (live ? 'Descriptive' : 'Not marked yet') : 'Marked',
+  }
+  // Marks are only written on submission, so while live show the provisional MCQ marks.
+  if (live) {
+    const provisional = outcome === 'correct' ? max : outcome === 'descriptive' ? null : 0
+    return (
+      <span className={cn('flex shrink-0 items-center gap-1.5 text-xs font-medium', styles[outcome])}>
+        {outcome === 'unanswered' ? 'Not answered yet' : label[outcome]}
+        {provisional !== null && (
+          <span className="tabular-nums" title="Provisional — final marks are recorded on submission">
+            · {formatMarks(provisional)} / {formatMarks(max)} (provisional)
+          </span>
+        )}
+      </span>
+    )
   }
   return (
     <span className={cn('flex shrink-0 items-center gap-1.5 text-xs font-medium', styles[outcome])}>
       {label[outcome]} · {marks}
     </span>
+  )
+}
+
+/** Ticks once a second (for live countdowns). */
+function useNow(active: boolean): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!active) return
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [active])
+  return now
+}
+
+function formatClock(seconds: number): string {
+  const h = Math.floor(seconds / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  const s = seconds % 60
+  return `${h ? `${h}:` : ''}${String(m).padStart(h ? 2 : 1, '0')}:${String(s).padStart(2, '0')}`
+}
+
+/** Live view of a test the candidate is taking right now (data refreshes every 10 s). */
+function LiveProgress({ test, progress, fetchedAt }: { test: TestInfo; progress: Progress; fetchedAt: number }) {
+  const now = useNow(true)
+  const remaining = Math.max(0, (test.remaining_seconds ?? 0) - Math.floor((now - fetchedAt) / 1000))
+  const pct = progress.total ? Math.round((progress.answered / progress.total) * 100) : 0
+  const idleMins = progress.last_activity_at ? Math.floor((now - new Date(progress.last_activity_at).getTime()) / 60000) : null
+
+  return (
+    <Card className="mb-4 border-amber-500/40">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <BroadcastIcon className="size-4 animate-pulse text-amber-600 dark:text-amber-400" /> In progress — updating live
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="grid gap-4">
+        <div>
+          <div className="mb-1 flex justify-between text-sm">
+            <span>
+              <span className="font-semibold tabular-nums">{progress.answered}</span> of {progress.total} answered
+            </span>
+            <span className="text-muted-foreground tabular-nums">{pct}%</span>
+          </div>
+          <Progress value={pct} />
+        </div>
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+          <Stat
+            label="Provisional score"
+            value={<Score obtained={progress.provisional_mcq_marks} total={test.total_marks} />}
+            hint={`${progress.provisional_correct} MCQ correct so far${progress.mcq_total_marks < test.total_marks ? ' · descriptive marked later' : ''}`}
+          />
+          <Stat
+            label="Time left"
+            value={<span className="inline-flex items-center gap-1 font-mono"><ClockIcon className="size-4" />{formatClock(remaining)}</span>}
+            tone={remaining <= 300 ? 'warning' : undefined}
+            hint={`of ${test.duration_minutes} min · ends ${formatDateTime(test.expires_at)}`}
+          />
+          <Stat label="Started" value={formatDateTime(test.started_at)} />
+          <Stat label="Flagged" value={progress.flagged} hint="Marked to revisit" />
+          <Stat
+            label="Last saved answer"
+            value={progress.last_activity_at ? (idleMins === 0 ? 'Just now' : `${idleMins} min ago`) : 'Nothing yet'}
+            tone={idleMins !== null && idleMins >= 10 ? 'warning' : undefined}
+            hint={idleMins !== null && idleMins >= 10 ? 'No activity for a while' : undefined}
+          />
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Scores here are provisional — what the candidate would get if they submitted now. Final marks are recorded when they submit or time runs out.
+        </p>
+      </CardContent>
+    </Card>
+  )
+}
+
+/** A test that hasn't been started (or expired unstarted). */
+function NotStarted({ test }: { test: TestInfo }) {
+  const expired = test.status === 'expired'
+  return (
+    <Card className="mb-4">
+      <CardContent className="flex flex-wrap items-center gap-3">
+        <HourglassIcon className="size-6 text-muted-foreground" />
+        <div className="flex-1">
+          <div className="font-medium">{expired ? 'Expired before it was started' : 'Waiting for the candidate to start'}</div>
+          <div className="text-sm text-muted-foreground">
+            {expired
+              ? `The start window ended ${formatDateTime(test.expires_at)}. Create a new test if they still need one.`
+              : `They have until ${formatDateTime(test.expires_at)} to start. Once started they get ${test.duration_minutes} minutes.`}
+          </div>
+        </div>
+        {expired && (
+          <Button size="sm" variant="outline" nativeButton={false} render={<Link to="/admin/tests/new" />}>
+            Create a new test
+          </Button>
+        )}
+      </CardContent>
+    </Card>
   )
 }

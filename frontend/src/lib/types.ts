@@ -19,3 +19,9 @@ export interface TestProfile {
   duration_minutes: number
   categories: { id: number; category_id: number; category_name: string; question_count: number }[]
 }
+
+export interface CandidateOption {
+  id: number
+  name: string
+  cnic: string
+}

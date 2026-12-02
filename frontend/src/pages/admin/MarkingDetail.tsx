@@ -6,6 +6,7 @@ import { CheckCircleIcon } from '@phosphor-icons/react'
 import { PageHeader } from '@/components/app/app-layout'
 import { ConfirmDialog } from '@/components/app/confirm-dialog'
 import { ZoomableImage } from '@/components/app/image-lightbox'
+import { TestIdLink } from '@/components/app/test-id-link'
 import { ErrorAlert, Loading } from '@/components/app/shared'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -133,7 +134,7 @@ export default function MarkingDetail() {
         title={`Mark ${test.candidate_name}`}
         description={
           <>
-            <span className="font-mono">{test.test_id}</span> · {test.candidate_cnic} · {questions.length} descriptive answer
+            <TestIdLink id={test.id} testId={test.test_id} /> · {test.candidate_cnic} · {questions.length} descriptive answer
             {questions.length === 1 ? '' : 's'} to mark. MCQs are already graded.
           </>
         }

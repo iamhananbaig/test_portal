@@ -6,6 +6,7 @@ import { MagnifyingGlassIcon, PlusIcon } from '@phosphor-icons/react'
 import { PageHeader } from '@/components/app/app-layout'
 import { CopyButton } from '@/components/app/copy-button'
 import { DataTable } from '@/components/app/data-table'
+import { TestIdLink } from '@/components/app/test-id-link'
 import { columnHelper } from '@/components/app/data-table-columns'
 import { ErrorAlert, Loading, StatusBadge } from '@/components/app/shared'
 import { Button } from '@/components/ui/button'
@@ -44,13 +45,6 @@ const STATUSES = [
 
 const helper = columnHelper<Test>()
 
-/** Where a test row leads: its result once graded, the marking screen while pending. */
-function testLink(test: Test): string | null {
-  if (test.status === 'completed') return `/admin/results/${test.id}`
-  if (test.status === 'pending_review') return `/admin/marking/${test.id}`
-  return null
-}
-
 const columns = helper.columns([
   helper.accessor('candidate_name', {
     header: 'Candidate',
@@ -66,7 +60,7 @@ const columns = helper.columns([
     header: 'Test ID',
     cell: (info) => (
       <span className="inline-flex items-center gap-1">
-        <span className="font-mono text-xs font-semibold">{info.getValue()}</span>
+        <TestIdLink id={info.row.original.id} testId={info.getValue()} />
         <CopyButton value={info.getValue()} label="Copy test ID" />
       </span>
     ),
@@ -119,7 +113,7 @@ export default function TestList() {
     <>
       <PageHeader
         title="Tests"
-        description="Every test issued to a candidate. Give the candidate their Test ID; completed and pending tests open their result or marking screen."
+        description="Every test issued to a candidate. Click a test to see it — including live progress while the candidate is answering."
       >
         <Button size="sm" nativeButton={false} render={<Link to="/admin/tests/new" />}>
           <PlusIcon /> Create test
@@ -159,11 +153,7 @@ export default function TestList() {
         <DataTable
           table={table}
           total={query.data?.meta.total}
-          onRowClick={(t) => {
-            const to = testLink(t)
-            if (to) navigate(to)
-          }}
-          rowClassName={(t) => (testLink(t) ? undefined : 'cursor-default')}
+          onRowClick={(t) => navigate(`/admin/tests/${t.id}`)}
           emptyMessage={hasFilters ? 'No test matches the filters.' : 'No tests yet — create one with “Create test”.'}
         />
       )}

@@ -300,3 +300,23 @@ it('generates test ids without ambiguous characters', function () {
         expect(($this->makeTest)('ready')->test_id)->toMatch('/^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/');
     }
 });
+
+// --- Live progress ---------------------------------------------------------------------------------
+
+it('shows live progress for a test the candidate is still taking', function () {
+    $test = ($this->makeTest)('in_progress', now()->addMinutes(10));
+    $this->putJson("/api/candidate/{$test->test_id}/answer", [
+        'question_id' => $this->question->id,
+        'selected_option_id' => ($this->optionId)('B'),
+    ])->assertOk();
+    $this->putJson("/api/candidate/{$test->test_id}/flag", ['question_id' => $this->question->id])->assertOk();
+
+    $response = $this->withHeaders($this->headers)->getJson("/api/results/{$test->id}")->assertOk();
+
+    expect($response->json('test.status'))->toBe('in_progress')
+        ->and($response->json('test.remaining_seconds'))->toBeGreaterThan(500)
+        ->and($response->json('result'))->toBeNull()
+        ->and($response->json('progress'))->toMatchArray(['total' => 1, 'answered' => 1, 'flagged' => 1, 'provisional_correct' => 1])
+        ->and((float) $response->json('progress.provisional_mcq_marks'))->toBe(2.0)
+        ->and($response->json('questions.0.is_flagged'))->toBeTrue();
+});

@@ -5,6 +5,7 @@ import { MagnifyingGlassIcon } from '@phosphor-icons/react'
 
 import { PageHeader } from '@/components/app/app-layout'
 import { DataTable } from '@/components/app/data-table'
+import { TestIdLink } from '@/components/app/test-id-link'
 import { columnHelper } from '@/components/app/data-table-columns'
 import { Score } from '@/components/app/score'
 import { ErrorAlert, Loading, StatusBadge } from '@/components/app/shared'
@@ -45,7 +46,7 @@ const columns = helper.columns([
   }),
   helper.accessor('test_id', {
     header: 'Test ID',
-    cell: (info) => <span className="font-mono text-xs">{info.getValue()}</span>,
+    cell: (info) => <TestIdLink id={info.row.original.id} testId={info.getValue()} />,
   }),
   helper.accessor('total_obtained', {
     header: 'Score',

@@ -3,10 +3,12 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\CandidateAnswer;
 use App\Models\Test;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\ResourceCollection;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class ResultController extends Controller
@@ -69,6 +71,8 @@ class ResultController extends Controller
                 'descriptive_answer' => $answer?->descriptive_answer,
                 'answer_image_path' => $answer?->answer_image_path,
                 'awarded_marks' => $answer?->awarded_marks !== null ? (float) $answer->awarded_marks : null,
+                'is_flagged' => (bool) ($answer?->is_flagged ?? false),
+                'answered_at' => $answer?->updated_at,
             ];
         });
 
@@ -108,7 +112,12 @@ class ResultController extends Controller
                 'started_at' => $test->started_at,
                 'submitted_at' => $test->submitted_at,
                 'submission_method' => $test->submission_method,
+                'expires_at' => $test->expires_at,
+                'remaining_seconds' => $test->status === 'in_progress' && $test->expires_at
+                    ? max(0, (int) now()->diffInSeconds($test->expires_at, false))
+                    : null,
             ],
+            'progress' => $this->progress($test, $answersByQuestion),
             'result' => $result ? [
                 'mcq_marks' => (float) $result->mcq_marks,
                 'descriptive_marks' => (float) $result->descriptive_marks,
@@ -118,6 +127,47 @@ class ResultController extends Controller
             'category_breakdown' => $categoryBreakdown,
             'questions' => $questions,
         ]);
+    }
+
+    /**
+     * How far the candidate has got: answered / flagged counts and when they last saved anything.
+     *
+     * @param  Collection<int, CandidateAnswer>  $answersByQuestion
+     * @return array<string, mixed>
+     */
+    private function progress(Test $test, Collection $answersByQuestion): array
+    {
+        $answered = $answersByQuestion->filter(
+            fn (CandidateAnswer $a) => $a->selected_option_id !== null
+                || filled($a->descriptive_answer)
+                || filled($a->answer_image_path)
+        );
+
+        // Provisional MCQ score from the answer key snapshot: what the candidate would get if they
+        // submitted now. Final marks are only written on submission.
+        $provisional = 0.0;
+        $provisionalCorrect = 0;
+        foreach ($test->test_questions as $tq) {
+            $selected = $answersByQuestion->get($tq->question_id)?->selected_option_id;
+            if ($tq->question_type !== 'mcq' || $selected === null) {
+                continue;
+            }
+            $correct = collect($tq->options_snapshot ?? [])->first(fn ($o) => ! empty($o['is_correct']));
+            if ($correct && (int) $correct['id'] === (int) $selected) {
+                $provisional += (float) $tq->question_marks;
+                $provisionalCorrect++;
+            }
+        }
+
+        return [
+            'total' => $test->test_questions->count(),
+            'answered' => $answered->count(),
+            'provisional_mcq_marks' => round($provisional, 2),
+            'provisional_correct' => $provisionalCorrect,
+            'mcq_total_marks' => (float) $test->test_questions->where('question_type', 'mcq')->sum('question_marks'),
+            'flagged' => $answersByQuestion->where('is_flagged', true)->count(),
+            'last_activity_at' => $answersByQuestion->max('updated_at'),
+        ];
     }
 
     public function dashboardStats(): JsonResponse

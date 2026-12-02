@@ -5,6 +5,7 @@ import { ArrowRightIcon } from '@phosphor-icons/react'
 
 import { PageHeader } from '@/components/app/app-layout'
 import { DataTable } from '@/components/app/data-table'
+import { TestIdLink } from '@/components/app/test-id-link'
 import { columnHelper } from '@/components/app/data-table-columns'
 import { ErrorAlert, Loading } from '@/components/app/shared'
 import { Button } from '@/components/ui/button'
@@ -51,7 +52,7 @@ export default function Marking() {
         }),
         helper.accessor('test_id', {
           header: 'Test ID',
-          cell: (info) => <span className="font-mono text-xs">{info.getValue()}</span>,
+          cell: (info) => <TestIdLink id={info.row.original.id} testId={info.getValue()} />,
         }),
         helper.accessor('total_marks', {
           header: 'Total marks',

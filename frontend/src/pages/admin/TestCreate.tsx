@@ -7,7 +7,7 @@ import { PageHeader } from '@/components/app/app-layout'
 import { CategoryRowsEditor } from '@/components/app/category-rows'
 import { CopyButton } from '@/components/app/copy-button'
 import { ErrorAlert } from '@/components/app/shared'
-import { SearchableSelect } from '@/components/app/searchable-select'
+import { CandidatePicker } from '@/components/app/candidate-picker'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -18,15 +18,9 @@ import { Spinner } from '@/components/ui/spinner'
 import { useCategories } from '@/hooks/use-categories'
 import { categoryRowProblems, type CategoryRow } from '@/lib/category-rows'
 import { fieldErrors } from '@/lib/errors'
-import type { Page, TestProfile } from '@/lib/types'
+import type { CandidateOption, TestProfile } from '@/lib/types'
 import { formatCnic, formatDateTime } from '@/lib/utils'
 import api from '@/services/api'
-
-interface CandidateOption {
-  id: number
-  name: string
-  cnic: string
-}
 
 interface GeneratedTest {
   test_id: string
@@ -45,7 +39,8 @@ export default function TestCreate() {
   const categories = useCategories()
 
   const [profileId, setProfileId] = useState(params.get('profile') ?? CUSTOM)
-  const [candidateId, setCandidateId] = useState(params.get('candidate') ?? '')
+  const [picked, setPicked] = useState<CandidateOption | null>(null)
+  const [pickCleared, setPickCleared] = useState(false)
   const [candidateName, setCandidateName] = useState('')
   const [candidateCnic, setCandidateCnic] = useState('')
   const [duration, setDuration] = useState('30')
@@ -58,13 +53,16 @@ export default function TestCreate() {
     queryFn: async () => (await api.get<{ data: TestProfile[] }>('/test-profiles')).data.data,
   })
 
-  const candidates = useQuery({
-    queryKey: ['candidates', 'picker'],
-    queryFn: async () => (await api.get<Page<CandidateOption>>('/candidates', { params: { per_page: 100 } })).data.data,
+  // ?candidate=ID (from a candidate's page) preselects them until the admin picks someone else.
+  const linkedId = params.get('candidate')
+  const linked = useQuery({
+    queryKey: ['candidate', linkedId],
+    enabled: Boolean(linkedId),
+    queryFn: async () => (await api.get<{ data: CandidateOption }>(`/candidates/${linkedId}`)).data.data,
   })
 
   // A chosen candidate supplies name and CNIC; otherwise the typed values are used.
-  const chosen = candidates.data?.find((c) => String(c.id) === candidateId)
+  const chosen = picked ?? (pickCleared ? null : (linked.data ?? null))
   const nameValue = chosen ? chosen.name : candidateName
   const cnicValue = chosen ? chosen.cnic : candidateCnic
 
@@ -80,7 +78,7 @@ export default function TestCreate() {
       const candidate = {
         candidate_name: nameValue.trim(),
         candidate_cnic: cnicValue.trim(),
-        candidate_id: candidateId ? Number(candidateId) : undefined,
+        candidate_id: chosen?.id,
       }
       const payload = profile
         ? { ...candidate, test_profile_id: profile.id }
@@ -101,7 +99,8 @@ export default function TestCreate() {
 
   const startOver = () => {
     setCreated(null)
-    setCandidateId('')
+    setPicked(null)
+    setPickCleared(true)
     setCandidateName('')
     setCandidateCnic('')
     setShowProblems(false)
@@ -137,12 +136,13 @@ export default function TestCreate() {
             <FieldGroup>
               <Field>
                 <FieldLabel htmlFor="candidate">Existing candidate</FieldLabel>
-                <SearchableSelect
+                <CandidatePicker
                   id="candidate"
-                  items={(candidates.data ?? []).map((c) => ({ value: String(c.id), label: `${c.name} — ${c.cnic}` }))}
-                  value={candidateId}
-                  onChange={setCandidateId}
-                  placeholder="Search by name or CNIC…"
+                  value={chosen}
+                  onChange={(c) => {
+                    setPicked(c)
+                    setPickCleared(c === null)
+                  }}
                 />
                 <FieldDescription>
                   Not listed? <Link to="/admin/candidates/new" className="underline hover:text-foreground">Add them</Link> to keep their history, or fill in below.

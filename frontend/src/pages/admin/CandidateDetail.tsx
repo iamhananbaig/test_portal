@@ -6,6 +6,7 @@ import { DownloadSimpleIcon, PencilSimpleIcon, PlusIcon } from '@phosphor-icons/
 
 import { PageHeader } from '@/components/app/app-layout'
 import { DataTable } from '@/components/app/data-table'
+import { TestIdLink } from '@/components/app/test-id-link'
 import { columnHelper, features } from '@/components/app/data-table-columns'
 import { Score } from '@/components/app/score'
 import { Description, ErrorAlert, Loading, Stat, StatusBadge } from '@/components/app/shared'
@@ -49,7 +50,7 @@ const columns = helper.columns([
   helper.accessor('test_id', {
     header: 'Test ID',
     meta: { mobile: 'title' },
-    cell: (info) => <span className="font-mono text-xs font-semibold">{info.getValue()}</span>,
+    cell: (info) => <TestIdLink id={info.row.original.id} testId={info.getValue()} />,
   }),
   helper.accessor('created_at', { header: 'Issued', cell: (info) => formatDateTime(info.getValue()) }),
   helper.accessor('obtained_marks', {
@@ -176,10 +177,7 @@ export default function CandidateDetail() {
       <DataTable
         table={table}
         pagination={tests.length > 25}
-        onRowClick={(t) => {
-          if (t.status === 'completed') navigate(`/admin/results/${t.id}`)
-          else if (t.status === 'pending_review') navigate(`/admin/marking/${t.id}`)
-        }}
+        onRowClick={(t) => navigate(`/admin/tests/${t.id}`)}
         emptyMessage="No tests yet — use “Create test” to issue one."
       />
 
