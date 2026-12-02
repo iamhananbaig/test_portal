@@ -1,20 +1,25 @@
-import { useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
-import { useQuery } from '@tanstack/react-query'
-import { BarChart3 } from 'lucide-react'
-import api from '@/services/api'
-import Input from '@/components/ui/Input'
-import Select from '@/components/ui/Select'
-import Button from '@/components/ui/Button'
-import Card, { CardContent } from '@/components/ui/Card'
-import Table, { TableRow, TableCell } from '@/components/ui/Table'
-import Pagination from '@/components/ui/Pagination'
-import Skeleton from '@/components/ui/Skeleton'
-import EmptyState from '@/components/ui/EmptyState'
-import PageHeader from '@/components/ui/PageHeader'
-import StatusBadge from '@/components/ui/StatusBadge'
+import { useMemo } from 'react'
+import { useNavigate } from 'react-router'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { MagnifyingGlassIcon } from '@phosphor-icons/react'
+
+import { PageHeader } from '@/components/app/app-layout'
+import { DataTable } from '@/components/app/data-table'
+import { LeftTestBadge } from '@/components/app/left-test-badge'
+import { TestIdLink } from '@/components/app/test-id-link'
+import { columnHelper } from '@/components/app/data-table-columns'
+import { Score } from '@/components/app/score'
+import { ErrorAlert, Loading, StatusBadge } from '@/components/app/shared'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { useDebounce } from '@/hooks/useDebounce'
-import { formatDateTime } from '@/utils/dates'
+import { useListParams } from '@/hooks/use-list-params'
+import { useServerTable } from '@/hooks/use-server-table'
+import type { Page } from '@/lib/types'
+import { cn, formatDateTime } from '@/lib/utils'
+import { tones } from '@/components/app/tones'
+import api from '@/services/api'
 
 interface Result {
   id: number
@@ -23,151 +28,130 @@ interface Result {
   candidate_cnic: string
   total_marks: number
   status: string
-  created_at: string
   submitted_at: string | null
   total_obtained: number | null
+  is_finalized: boolean
+  pass_percent: number | null
+  passed: boolean | null
+  left_test_count?: number
 }
+
+const helper = columnHelper<Result>()
+
+const columns = helper.columns([
+  helper.accessor('candidate_name', {
+    header: 'Candidate',
+    meta: { mobile: 'title' },
+    cell: (info) => (
+      <div className="min-w-0">
+        <div className="truncate font-medium">{info.getValue()}</div>
+        <div className="text-xs text-muted-foreground">{info.row.original.candidate_cnic}</div>
+      </div>
+    ),
+  }),
+  helper.accessor('test_id', {
+    header: 'Test ID',
+    cell: (info) => (
+      <span className="inline-flex items-center gap-1.5">
+        <TestIdLink id={info.row.original.id} testId={info.getValue()} />
+        <LeftTestBadge count={info.row.original.left_test_count} />
+      </span>
+    ),
+  }),
+  helper.accessor('total_obtained', {
+    header: 'Score',
+    meta: { mobile: 'subtitle' },
+    cell: (info) => (
+      <Score
+        obtained={info.getValue()}
+        total={info.row.original.total_marks}
+        provisional={!info.row.original.is_finalized}
+      />
+    ),
+  }),
+  helper.accessor('passed', {
+    header: 'Result',
+    cell: (info) =>
+      info.getValue() === null ? (
+        <span className="text-xs text-muted-foreground">{info.row.original.pass_percent === null ? 'No pass mark' : 'Not final'}</span>
+      ) : (
+        <span className={cn('inline-flex h-5 items-center rounded px-1.5 text-[0.7rem] font-semibold', info.getValue() ? tones.green : tones.red)}>
+          {info.getValue() ? 'Pass' : 'Fail'}
+        </span>
+      ),
+  }),
+  helper.accessor('submitted_at', { header: 'Submitted', cell: (info) => formatDateTime(info.getValue()) }),
+  helper.accessor('status', { header: 'Status', cell: (info) => <StatusBadge status={info.getValue()} /> }),
+])
 
 export default function Results() {
   const navigate = useNavigate()
-  const [searchParams, setSearchParams] = useSearchParams()
-  const filters = {
-    status: searchParams.get('status') || '',
-    search: searchParams.get('search') || '',
-  }
-  const [page, setPage] = useState(() => Number(searchParams.get('page')) || 1)
-  const debouncedSearch = useDebounce(filters.search, 300)
+  const { filters, page, perPage, setFilter, setPage, clear, hasFilters } = useListParams(['status', 'search'] as const)
+  const search = useDebounce(filters.search, 300)
 
-  const updateFilter = (key: string, value: string) => {
-    setSearchParams((prev) => {
-      if (value) prev.set(key, value)
-      else prev.delete(key)
-      prev.delete('page')
-      return prev
-    })
-    setPage(1)
-  }
-
-  const { data, isLoading } = useQuery({
-    queryKey: ['results', page, filters.status, debouncedSearch],
-    queryFn: async () => {
-      const params: Record<string, string | number> = { page }
-      if (filters.status) params.status = filters.status
-      if (debouncedSearch) params.search = debouncedSearch
-
-      const response = await api.get('/results', { params })
-      return { data: response.data.data, totalPages: response.data.meta.last_page }
-    },
+  const query = useQuery({
+    queryKey: ['results', page, perPage, filters.status, search],
+    queryFn: async () =>
+      (
+        await api.get<Page<Result>>('/results', {
+          params: { page, per_page: perPage, status: filters.status || undefined, search: search || undefined },
+        })
+      ).data,
+    placeholderData: keepPreviousData,
   })
 
-  const results = data?.data ?? []
-  const totalPages = data?.totalPages ?? 1
+  const rows = useMemo(() => query.data?.data ?? [], [query.data])
+  const table = useServerTable({
+    columns,
+    data: rows,
+    total: query.data?.meta.total ?? 0,
+    page,
+    perPage,
+    onPageChange: setPage,
+    getRowId: (r) => String(r.id),
+  })
 
   return (
-    <div>
-      <PageHeader title="Results" />
+    <>
+      <PageHeader
+        title="Results"
+        description="Submitted tests and their scores. Pending tests show the MCQ score until the descriptive answers are marked."
+      />
 
-      <Card className="mt-6">
-        <CardContent>
-          <div className="mb-4 grid grid-cols-1 md:grid-cols-3 gap-4">
-            <Select
-              name="status"
-              label="Status"
-              value={filters.status}
-              onChange={(e) => updateFilter('status', e.target.value)}
-              options={[
-                { value: '', label: 'All' },
-                { value: 'completed', label: 'Completed' },
-                { value: 'pending_review', label: 'Pending Review' },
-              ]}
-            />
-            <div className="md:col-span-2">
-              <Input
-                label="Search"
-                placeholder="Search by name, CNIC, or Test ID..."
-                value={filters.search}
-                onChange={(e) => updateFilter('search', e.target.value)}
-              />
-            </div>
-          </div>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div className="relative w-full sm:w-80">
+          <MagnifyingGlassIcon className="absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            className="pl-7"
+            placeholder="Name, CNIC or Test ID"
+            aria-label="Search results"
+            value={filters.search}
+            onChange={(e) => setFilter('search', e.target.value)}
+          />
+        </div>
+        <NativeSelect aria-label="Status" value={filters.status} onChange={(e) => setFilter('status', e.target.value)}>
+          <NativeSelectOption value="">All results</NativeSelectOption>
+          <NativeSelectOption value="completed">Completed</NativeSelectOption>
+          <NativeSelectOption value="pending_review">Pending review</NativeSelectOption>
+        </NativeSelect>
+        {hasFilters && (
+          <Button variant="ghost" size="sm" onClick={clear}>
+            Clear filters
+          </Button>
+        )}
+      </div>
 
-          {isLoading ? (
-            <div className="space-y-3 p-4">
-              {[...Array(5)].map((_, i) => (
-                <div key={i} className="flex gap-4">
-                  <Skeleton className="h-4 w-1/4" />
-                  <Skeleton className="h-4 w-1/6" />
-                  <Skeleton className="h-4 w-1/6" />
-                  <Skeleton className="h-4 w-1/6" />
-                  <Skeleton className="h-4 w-1/6" />
-                  <Skeleton className="h-4 w-1/6" />
-                </div>
-              ))}
-            </div>
-          ) : results.length === 0 ? (
-            <EmptyState
-              icon={BarChart3}
-              message="No results found"
-              description="Results will appear here once tests are submitted."
-            />
-          ) : (
-            <>
-              <Table
-                columns={[
-                  { key: 'candidate', header: 'Candidate' },
-                  { key: 'test_id', header: 'Test ID' },
-                  { key: 'score', header: 'Score' },
-                  { key: 'submitted', header: 'Submitted' },
-                  { key: 'status', header: 'Status' },
-                  { key: 'actions', header: 'Actions', className: 'text-right' },
-                ]}
-              >
-                {results.map((result: Result) => (
-                  <TableRow key={result.id}>
-                    <TableCell>
-                      <p className="font-medium text-slate-900 dark:text-slate-100">{result.candidate_name}</p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">{result.candidate_cnic}</p>
-                    </TableCell>
-                    <TableCell>
-                      <span className="font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        {result.test_id}
-                      </span>
-                    </TableCell>
-                    <TableCell>
-                      {result.total_obtained !== null ? (
-                        <span className="font-semibold text-slate-900 dark:text-slate-100">
-                          {result.total_obtained} / {result.total_marks}
-                        </span>
-                      ) : (
-                        <span className="text-slate-400 dark:text-slate-500">—</span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      {result.submitted_at ? formatDateTime(result.submitted_at) : '—'}
-                    </TableCell>
-                    <TableCell>
-                      <StatusBadge status={result.status} />
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => navigate(`/admin/results/${result.id}`)}
-                      >
-                        View
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </Table>
-              <Pagination page={page} totalPages={totalPages} onPageChange={(p) => {
-                setPage(p)
-                setSearchParams((prev) => { prev.set('page', String(p)); return prev })
-              }} />
-            </>
-          )}
-        </CardContent>
-      </Card>
-    </div>
+      <ErrorAlert error={query.error} />
+      {query.isPending ? (
+        <Loading />
+      ) : (
+        <DataTable
+          table={table}
+          total={query.data?.meta.total}
+          onRowClick={(r) => navigate(`/admin/results/${r.id}`)}
+          emptyMessage={hasFilters ? 'No result matches the filters.' : 'No results yet — they appear here once candidates submit.'}
+        />
+      )}
+    </>
   )
 }

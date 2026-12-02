@@ -97,8 +97,10 @@ it('validates required fields', function () {
     $response = $this->withHeaders($this->headers)
         ->postJson('/api/candidates', []);
 
+    // Only the name is required: hiring tests happen before a CNIC or employee ID exists.
     $response->assertUnprocessable()
-        ->assertJsonValidationErrors(['name', 'cnic']);
+        ->assertJsonValidationErrors(['name'])
+        ->assertJsonMissingValidationErrors(['cnic', 'employee_id']);
 });
 
 it('uploads a cv file', function () {

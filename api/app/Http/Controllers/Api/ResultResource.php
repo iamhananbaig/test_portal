@@ -24,6 +24,9 @@ class ResultResource extends JsonResource
             'descriptive_marks' => $result ? (float) $result->descriptive_marks : null,
             'total_obtained' => $result ? (float) $result->total_obtained : null,
             'is_finalized' => $result?->is_finalized ?? false,
+            'pass_percent' => $this->pass_percent,
+            'passed' => $this->status === 'completed' ? $this->passed() : null,
+            'left_test_count' => $this->left_test_events_count,
         ];
     }
 }

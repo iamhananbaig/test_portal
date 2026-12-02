@@ -1,15 +1,24 @@
-import { useEffect } from 'react'
-import { useParams, useNavigate } from 'react-router'
-import { useForm, useWatch } from 'react-hook-form'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { useNavigate, useParams } from 'react-router'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { CheckCircleIcon } from '@phosphor-icons/react'
+
+import { PageHeader } from '@/components/app/app-layout'
+import { ConfirmDialog } from '@/components/app/confirm-dialog'
+import { ZoomableImage } from '@/components/app/image-lightbox'
+import { TestIdLink } from '@/components/app/test-id-link'
+import { ErrorAlert, Loading } from '@/components/app/shared'
+import { Button } from '@/components/ui/button'
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { FieldError } from '@/components/ui/field'
+import { Input } from '@/components/ui/input'
+import { Progress } from '@/components/ui/progress'
+import { Spinner } from '@/components/ui/spinner'
+import { errorMessage } from '@/lib/errors'
+import { toast } from '@/lib/toast'
+import type { Page } from '@/lib/types'
+import { formatMarks } from '@/lib/utils'
 import api from '@/services/api'
-import Button from '@/components/ui/Button'
-import Card, { CardContent, CardHeader } from '@/components/ui/Card'
-import Input from '@/components/ui/Input'
-import Skeleton from '@/components/ui/Skeleton'
-import PageHeader from '@/components/ui/PageHeader'
-import { useToast } from '@/context/useToast'
 
 interface TestInfo {
   id: number
@@ -31,209 +40,198 @@ interface DescriptiveQuestion {
   awarded_marks: number | null
 }
 
-interface MarkingFormData {
-  marks: Record<string, string>
+interface MarkingResponse {
+  test: TestInfo
+  questions: DescriptiveQuestion[]
+}
+
+/** "" = not marked yet; otherwise the problem with the value, or null when it's valid. */
+function markProblem(value: string, max: number): string | null {
+  if (value === '') return null
+  const n = Number(value)
+  if (Number.isNaN(n)) return 'Enter a number.'
+  if (n < 0 || n > max) return `Between 0 and ${formatMarks(max)}.`
+  return null
 }
 
 export default function MarkingDetail() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { success, error: toastError } = useToast()
   const queryClient = useQueryClient()
+  const [marks, setMarks] = useState<Record<number, string>>({})
+  const [dirty, setDirty] = useState(false)
+  const [confirming, setConfirming] = useState(false)
 
-  const { register, handleSubmit, reset, control, formState: { errors } } = useForm<MarkingFormData>({
-    defaultValues: { marks: {} },
-  })
-
-  const marksValues = useWatch({ control, name: 'marks' })
-
-  const { data, isLoading } = useQuery({
+  const query = useQuery({
     queryKey: ['marking', id],
-    queryFn: async () => {
-      const response = await api.get(`/marking/${id}`)
-      return response.data
-    },
+    queryFn: async () => (await api.get<MarkingResponse>(`/marking/${id}`)).data,
+    retry: false,
   })
 
-  const testInfo = data?.test as TestInfo | undefined
-  const questions = (data?.questions ?? []) as DescriptiveQuestion[]
-
-  // Initialize form values when data loads
+  const loadedRef = useRef<string | null>(null)
   useEffect(() => {
-    if (data) {
-      const initialMarks: Record<string, string> = {}
-      data.questions.forEach((q: DescriptiveQuestion) => {
-        initialMarks[q.question_id] = q.awarded_marks !== null ? String(q.awarded_marks) : ''
-      })
-      reset({ marks: initialMarks })
-    }
-  }, [data, reset])
-
-  const saveMutation = useMutation({
-    mutationFn: (marksPayload: { question_id: number; awarded_marks: number }[]) =>
-      api.put(`/marking/${id}`, { marks: marksPayload }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['marking', id] })
-      success('Marks saved successfully.')
-    },
-    onError: (err: { response?: { data?: { message?: string } } }) => {
-      toastError(err.response?.data?.message || 'Failed to save marks.')
-    },
-  })
-
-  const finalizeMutation = useMutation({
-    mutationFn: () => api.post(`/marking/${id}/finalize`),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['marking', id] })
-      success('Test finalized successfully.')
-    },
-    onError: (err: { response?: { data?: { message?: string } } }) => {
-      toastError(err.response?.data?.message || 'Failed to finalize.')
-    },
-  })
-
-  const onSave = (formData: MarkingFormData) => {
-    const marksPayload = questions
-      .filter((q) => formData.marks[q.question_id] !== '' && formData.marks[q.question_id] !== undefined)
-      .map((q) => {
-        const parsed = parseFloat(formData.marks[q.question_id])
-        return {
-          question_id: q.question_id,
-          awarded_marks: isNaN(parsed) ? 0 : Math.min(Math.max(parsed, 0), q.max_marks),
-        }
-      })
-
-    if (marksPayload.length === 0) {
-      toastError('Please enter marks for at least one question.')
-      return
-    }
-
-    saveMutation.mutate(marksPayload)
-  }
-
-  const handleFinalize = () => {
-    if (
-      !window.confirm(
-        'Are you sure? This action cannot be undone. All marks will be finalized.',
-      )
+    if (!query.data || loadedRef.current === id) return
+    loadedRef.current = id ?? null
+    setMarks(
+      Object.fromEntries(query.data.questions.map((q) => [q.question_id, q.awarded_marks !== null ? String(q.awarded_marks) : ''])),
     )
-      return
+    setDirty(false)
+  }, [query.data, id])
 
-    finalizeMutation.mutate()
-  }
+  const questions = query.data?.questions ?? []
+  const entered = questions.filter((q) => marks[q.question_id] !== '' && marks[q.question_id] !== undefined)
+  const problems = questions.some((q) => markProblem(marks[q.question_id] ?? '', q.max_marks))
+  const allMarked = entered.length === questions.length && !problems
+  const descriptiveTotal = entered.reduce((s, q) => s + Number(marks[q.question_id] || 0), 0)
+  const descriptiveMax = questions.reduce((s, q) => s + q.max_marks, 0)
 
-  if (isLoading) {
+  const payload = () => entered.map((q) => ({ question_id: q.question_id, awarded_marks: Number(marks[q.question_id]) }))
+
+  const save = useMutation({
+    mutationFn: () => api.put(`/marking/${id}`, { marks: payload() }),
+    onSuccess: () => {
+      setDirty(false)
+      queryClient.invalidateQueries({ queryKey: ['marking', id] })
+      toast.success('Marks saved', 'You can come back and finish later.')
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+
+  const finalize = useMutation({
+    mutationFn: async () => {
+      await api.put(`/marking/${id}`, { marks: payload() })
+      await api.post(`/marking/${id}/finalize`)
+      // Go straight to the next test waiting in the queue, if any.
+      const next = await api.get<Page<{ id: number }>>('/marking/pending', { params: { per_page: 1 } })
+      return next.data.data[0]?.id ?? null
+    },
+    onSuccess: (nextId) => {
+      setDirty(false)
+      queryClient.invalidateQueries({ queryKey: ['marking-pending'] })
+      queryClient.invalidateQueries({ queryKey: ['results'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      toast.success('Result finalised', `${query.data?.test.candidate_name}'s result is complete.`)
+      navigate(nextId ? `/admin/marking/${nextId}` : '/admin/marking')
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+
+  if (query.isPending) return <Loading />
+  if (!query.data) {
     return (
-      <div className="py-12 px-6 space-y-4">
-        <Skeleton className="h-8 w-64 mb-6" />
-        {[...Array(3)].map((_, i) => (
-          <div key={i} className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-5 space-y-3">
-            <div className="flex justify-between">
-              <Skeleton className="h-4 w-1/4" />
-              <Skeleton className="h-4 w-1/6" />
-            </div>
-            <Skeleton className="h-4 w-full" />
-            <Skeleton className="h-16 w-full" />
-            <Skeleton className="h-10 w-1/3" />
-          </div>
-        ))}
-      </div>
+      <>
+        <PageHeader title="Marking" back={{ to: '/admin/marking', label: 'Marking' }} />
+        <ErrorAlert error={query.error} />
+      </>
     )
   }
 
-  if (!testInfo) {
-    return <p className="py-8 text-center text-slate-500 dark:text-slate-400">Test not found.</p>
-  }
-
-  const allMarked = questions.every((q) => marksValues[q.question_id] !== '' && marksValues[q.question_id] !== undefined)
-  const isCompleted = testInfo.status === 'completed'
+  const test = query.data.test
 
   return (
-    <div>
+    <>
       <PageHeader
-        title={`Marking: ${testInfo.test_id}`}
-        description={`${testInfo.candidate_name} — ${testInfo.candidate_cnic}`}
-        action={
-          <Button
-            variant="secondary"
-            onClick={() => navigate('/admin/marking')}
-            icon={<ArrowLeft className="h-4 w-4" />}
-          >
-            Back to Queue
-          </Button>
+        title={`Mark ${test.candidate_name}`}
+        description={
+          <>
+            <TestIdLink id={test.id} testId={test.test_id} /> · {test.candidate_cnic} · {questions.length} descriptive answer
+            {questions.length === 1 ? '' : 's'} to mark. MCQs are already graded.
+          </>
         }
+        back={{ to: '/admin/marking', label: 'Marking' }}
       />
 
-      <div className="mt-6 space-y-4">
-        {questions.map((question) => (
-          <Card key={question.question_id}>
-            <CardHeader>
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-sm font-medium text-slate-500 dark:text-slate-400">
-                    Question {question.display_order}
-                  </span>
-                  <span className="ml-2 text-sm text-slate-400 dark:text-slate-500">— {question.category}</span>
-                </div>
-                <span className="text-sm font-medium text-slate-600 dark:text-slate-300">
-                  Max: {question.max_marks} marks
-                </span>
-              </div>
-            </CardHeader>
-            <CardContent>
-              <p className="text-slate-900 dark:text-slate-100">{question.text}</p>
-
-              {question.descriptive_answer || question.answer_image_path ? (
-                <div className="mt-3 rounded-lg bg-slate-50 dark:bg-slate-700/50 p-4">
-                  <p className="text-sm font-medium text-slate-600 dark:text-slate-300">Candidate Answer:</p>
-                  {question.descriptive_answer && (
-                    <p className="mt-1 whitespace-pre-wrap text-slate-900 dark:text-slate-100">
-                      {question.descriptive_answer}
-                    </p>
-                  )}
-                  {question.answer_image_path && (
-                    <img
-                      src={`/storage/${question.answer_image_path}`}
-                      alt="Answer attachment"
-                      className="mt-2 max-h-48 rounded-lg border border-slate-200 dark:border-slate-700"
-                    />
-                  )}
-                </div>
-              ) : (
-                <p className="mt-3 text-sm text-slate-400 dark:text-slate-500">No answer submitted.</p>
-              )}
-
-              <div className="mt-4">
-                <Input
-                  label="Awarded Marks"
-                  type="text"
-                  inputMode="numeric"
-                  {...register(`marks.${question.question_id}`)}
-                  error={errors.marks?.[question.question_id]?.message}
-                  disabled={isCompleted}
-                  placeholder={`0 - ${question.max_marks}`}
-                />
-              </div>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-
-      {!isCompleted && (
-        <div className="mt-6 flex gap-3">
-          <Button onClick={handleSubmit(onSave)} loading={saveMutation.isPending}>
-            Save Marks
+      <div className="sticky top-12 z-10 -mx-4 mb-4 border-b bg-background/95 px-4 py-2 backdrop-blur md:-mx-6 md:px-6">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="min-w-40 flex-1">
+            <div className="mb-1 flex justify-between text-xs text-muted-foreground">
+              <span>
+                {entered.length} of {questions.length} marked
+              </span>
+              <span className="tabular-nums">
+                {formatMarks(descriptiveTotal)} / {formatMarks(descriptiveMax)} marks
+              </span>
+            </div>
+            <Progress value={questions.length ? (entered.length / questions.length) * 100 : 0} />
+          </div>
+          <Button variant="outline" size="sm" disabled={!dirty || problems || !entered.length || save.isPending} onClick={() => save.mutate()}>
+            {save.isPending && <Spinner />} Save draft
           </Button>
-          <Button
-            variant="secondary"
-            onClick={handleFinalize}
-            loading={finalizeMutation.isPending}
-            disabled={!allMarked}
-          >
-            Finalize Test
+          <Button size="sm" disabled={!allMarked || finalize.isPending} onClick={() => setConfirming(true)}>
+            {finalize.isPending && <Spinner />} <CheckCircleIcon /> Save & finalise
           </Button>
         </div>
-      )}
-    </div>
+      </div>
+
+      <div className="grid max-w-4xl gap-4">
+        {questions.map((q, i) => {
+          const value = marks[q.question_id] ?? ''
+          const problem = markProblem(value, q.max_marks)
+          const set = (v: string) => {
+            setMarks((prev) => ({ ...prev, [q.question_id]: v }))
+            setDirty(true)
+          }
+          return (
+            <Card key={q.question_id}>
+              <CardHeader>
+                <CardTitle>
+                  Answer {i + 1} of {questions.length}
+                </CardTitle>
+                <CardDescription>
+                  {q.category} · Question {q.display_order} · up to {formatMarks(q.max_marks)} marks
+                </CardDescription>
+                <CardAction className="flex items-center gap-1">
+                  <Button type="button" size="xs" variant="ghost" onClick={() => set('0')}>
+                    0
+                  </Button>
+                  <Button type="button" size="xs" variant="ghost" onClick={() => set(String(q.max_marks))}>
+                    Full
+                  </Button>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={q.max_marks}
+                    step={0.5}
+                    className="w-20 text-right tabular-nums"
+                    aria-label={`Marks for answer ${i + 1}`}
+                    aria-invalid={Boolean(problem)}
+                    placeholder="—"
+                    value={value}
+                    onChange={(e) => set(e.target.value)}
+                  />
+                  <span className="text-xs text-muted-foreground">/ {formatMarks(q.max_marks)}</span>
+                </CardAction>
+              </CardHeader>
+              <CardContent className="grid gap-3">
+                <p className="text-sm whitespace-pre-wrap">{q.text}</p>
+                <div className="rounded-md border bg-muted/40 p-3">
+                  <div className="mb-1 text-xs font-medium text-muted-foreground">Candidate's answer</div>
+                  {q.descriptive_answer || q.answer_image_path ? (
+                    <>
+                      {q.descriptive_answer && <p className="text-sm whitespace-pre-wrap">{q.descriptive_answer}</p>}
+                      {q.answer_image_path && (
+                        <ZoomableImage src={`/storage/${q.answer_image_path}`} alt="Answer attachment" className="mt-2 max-h-56" />
+                      )}
+                    </>
+                  ) : (
+                    <p className="text-sm text-muted-foreground italic">No answer given.</p>
+                  )}
+                </div>
+                {problem && <FieldError>{problem}</FieldError>}
+              </CardContent>
+            </Card>
+          )
+        })}
+      </div>
+
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title={`Finalise ${test.candidate_name}'s result?`}
+        description={`Descriptive marks total ${formatMarks(descriptiveTotal)} of ${formatMarks(descriptiveMax)}. Once finalised the result is complete and marks can no longer be changed here.`}
+        confirmLabel="Finalise"
+        onConfirm={() => finalize.mutate()}
+      />
+    </>
   )
 }

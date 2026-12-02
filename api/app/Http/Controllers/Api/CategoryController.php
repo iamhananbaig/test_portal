@@ -13,7 +13,10 @@ class CategoryController extends Controller
 {
     public function index(Request $request): ResourceCollection
     {
-        $categories = Category::withCount('questions')
+        $categories = Category::withCount([
+            'questions',
+            'questions as active_questions_count' => fn ($q) => $q->where('is_active', true),
+        ])
             ->latest()
             ->paginate(min((int) $request->input('per_page', 15), 100));
 

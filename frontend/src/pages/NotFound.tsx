@@ -1,27 +1,21 @@
-import { useLocation, useNavigate } from 'react-router'
-import { AlertTriangle } from 'lucide-react'
-import Button from '@/components/ui/Button'
+import { Link, useLocation } from 'react-router'
+import { WarningCircleIcon } from '@phosphor-icons/react'
+
+import { Button } from '@/components/ui/button'
 
 export default function NotFound() {
   const location = useLocation()
-  const navigate = useNavigate()
   const isCandidate = location.pathname.startsWith('/candidate')
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-50">
+    <div className="flex min-h-svh items-center justify-center bg-muted/30 p-4">
       <div className="text-center">
-        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-slate-100">
-          <AlertTriangle className="h-6 w-6 text-slate-400" />
-        </div>
-        <h1 className="text-5xl font-bold text-slate-200">404</h1>
-        <p className="mt-3 text-base text-slate-600">Page not found</p>
-        <div className="mt-5 flex gap-3 justify-center">
-          {isCandidate ? (
-            <Button onClick={() => navigate('/candidate')}>Candidate Login</Button>
-          ) : (
-            <Button onClick={() => navigate('/admin')}>Go to Dashboard</Button>
-          )}
-        </div>
+        <WarningCircleIcon className="mx-auto mb-3 size-8 text-muted-foreground" />
+        <h1 className="text-lg font-semibold">Page not found</h1>
+        <p className="mt-1 text-sm text-muted-foreground">The address may be mistyped, or the page has moved.</p>
+        <Button className="mt-4" nativeButton={false} render={<Link to={isCandidate ? '/candidate' : '/admin'} />}>
+          {isCandidate ? 'Back to candidate sign-in' : 'Go to dashboard'}
+        </Button>
       </div>
     </div>
   )

@@ -59,7 +59,7 @@ class BulkQuestionController extends Controller
     public function validate(Request $request): JsonResponse
     {
         $request->validate([
-            'file' => ['required', 'file', 'mimes:xlsx,xls,csv', 'max:10240'],
+            'file' => ['required', 'file', 'mimes:xlsx,csv', 'max:10240'],
         ]);
 
         $file = $request->file('file');
@@ -170,36 +170,30 @@ class BulkQuestionController extends Controller
     private function validateRow(array $rowData, int $rowIndex): array
     {
         $errors = [];
-        $category = $rowData[0] ?? '';
-        $question = $rowData[1] ?? '';
-        $optionA = $rowData[2] ?? '';
-        $optionB = $rowData[3] ?? '';
-        $optionC = $rowData[4] ?? '';
-        $optionD = $rowData[5] ?? '';
-        $correctAnswer = strtoupper(trim($rowData[6] ?? ''));
+        $category = $this->cellToString($rowData[0] ?? null);
+        $question = $this->cellToString($rowData[1] ?? null);
+        $optionA = $this->cellToString($rowData[2] ?? null);
+        $optionB = $this->cellToString($rowData[3] ?? null);
+        $optionC = $this->cellToString($rowData[4] ?? null);
+        $optionD = $this->cellToString($rowData[5] ?? null);
+        $correctAnswer = strtoupper($this->cellToString($rowData[6] ?? null));
         $marks = $rowData[7] ?? '';
 
-        if (empty($category)) {
+        // Compare against '' rather than empty(): a legitimate option like "0" must be accepted.
+        if ($category === '') {
             $errors[] = 'Category is required';
         } elseif (! Category::where('name', $category)->exists()) {
             $errors[] = 'Category not found: '.$category;
         }
 
-        if (empty($question)) {
+        if ($question === '') {
             $errors[] = 'Question text is required';
         }
 
-        if (empty($optionA)) {
-            $errors[] = 'Option A is required';
-        }
-        if (empty($optionB)) {
-            $errors[] = 'Option B is required';
-        }
-        if (empty($optionC)) {
-            $errors[] = 'Option C is required';
-        }
-        if (empty($optionD)) {
-            $errors[] = 'Option D is required';
+        foreach (['A' => $optionA, 'B' => $optionB, 'C' => $optionC, 'D' => $optionD] as $label => $value) {
+            if ($value === '') {
+                $errors[] = "Option {$label} is required";
+            }
         }
 
         if (! in_array($correctAnswer, ['A', 'B', 'C', 'D'])) {
@@ -222,5 +216,19 @@ class BulkQuestionController extends Controller
             'marks' => $marks,
             'errors' => $errors,
         ];
+    }
+
+    /**
+     * Spreadsheet cells arrive typed (int, float, DateTime, bool). Normalise to trimmed strings
+     * so numeric answers like "4" pass the import endpoint's string validation.
+     */
+    private function cellToString(mixed $value): string
+    {
+        return match (true) {
+            $value === null => '',
+            $value instanceof \DateTimeInterface => $value->format('Y-m-d'),
+            is_bool($value) => $value ? 'TRUE' : 'FALSE',
+            default => trim((string) $value),
+        };
     }
 }

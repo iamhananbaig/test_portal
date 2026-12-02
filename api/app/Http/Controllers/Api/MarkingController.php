@@ -19,7 +19,9 @@ class MarkingController extends Controller
     {
         $tests = Test::query()
             ->where('status', 'pending_review')
-            ->latest()
+            // Oldest submission first: a queue, so nobody waits behind newer tests.
+            ->orderBy('submitted_at')
+            ->orderBy('id')
             ->paginate(min((int) $request->input('per_page', 15), 100));
 
         return TestResource::collection($tests);

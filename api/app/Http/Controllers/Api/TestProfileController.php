@@ -21,7 +21,7 @@ class TestProfileController extends Controller
 
     public function store(StoreTestProfileRequest $request): JsonResponse
     {
-        $profile = TestProfile::create($request->only('name', 'duration_minutes'));
+        $profile = TestProfile::create($request->only('name', 'duration_minutes', 'start_window_hours', 'pass_percent', 'shuffle_options', 'require_fullscreen'));
 
         foreach ($request->categories as $cat) {
             $profile->categories()->create([
@@ -48,7 +48,7 @@ class TestProfileController extends Controller
     public function update(UpdateTestProfileRequest $request, TestProfile $testProfile): JsonResponse
     {
         return DB::transaction(function () use ($request, $testProfile) {
-            $testProfile->update($request->only('name', 'duration_minutes'));
+            $testProfile->update($request->only('name', 'duration_minutes', 'start_window_hours', 'pass_percent', 'shuffle_options', 'require_fullscreen'));
 
             $testProfile->categories()->delete();
 

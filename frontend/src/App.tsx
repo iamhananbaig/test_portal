@@ -2,13 +2,13 @@ import { lazy, Suspense } from 'react'
 import { Routes, Route } from 'react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AuthProvider } from '@/context/AuthContext'
-import { ThemeProvider } from '@/context/ThemeContext'
-import { ToastProvider } from '@/context/ToastContext'
+import { ThemeProvider } from '@/components/theme-provider'
+import { TooltipProvider } from '@/components/ui/tooltip'
+import { Toaster } from '@/components/ui/toast'
 import ErrorBoundary from '@/components/ErrorBoundary'
-import RequireAuth from '@/components/RequireAuth'
 import GuestRoute from '@/components/GuestRoute'
-import AdminLayout from '@/layouts/AdminLayout'
-import Skeleton from '@/components/ui/Skeleton'
+import AppLayout from '@/components/app/app-layout'
+import { Loading } from '@/components/app/shared'
 
 const Login = lazy(() => import('@/pages/admin/Login'))
 const Dashboard = lazy(() => import('@/pages/admin/Dashboard'))
@@ -26,7 +26,12 @@ const TestList = lazy(() => import('@/pages/admin/TestList'))
 const Marking = lazy(() => import('@/pages/admin/Marking'))
 const MarkingDetail = lazy(() => import('@/pages/admin/MarkingDetail'))
 const Results = lazy(() => import('@/pages/admin/Results'))
-const ResultDetail = lazy(() => import('@/pages/admin/ResultDetail'))
+const TestDetail = lazy(() => import('@/pages/admin/TestDetail'))
+const Reports = lazy(() => import('@/pages/admin/Reports'))
+const Users = lazy(() => import('@/pages/admin/Users'))
+const AuditLog = lazy(() => import('@/pages/admin/AuditLog'))
+const Lists = lazy(() => import('@/pages/admin/Lists'))
+const BulkPeopleUpdate = lazy(() => import('@/pages/admin/BulkPeopleUpdate'))
 const CandidateLogin = lazy(() => import('@/pages/candidate/CandidateLogin'))
 const CandidateInstructions = lazy(() => import('@/pages/candidate/CandidateInstructions'))
 const CandidateTest = lazy(() => import('@/pages/candidate/CandidateTest'))
@@ -42,25 +47,15 @@ const queryClient = new QueryClient({
   },
 })
 
-function PageLoader() {
-  return (
-    <div className="py-12 px-6 space-y-4">
-      <Skeleton className="h-8 w-48 mb-6" />
-      <Skeleton className="h-10 w-full" />
-      <Skeleton className="h-10 w-full" />
-      <Skeleton className="h-10 w-full" />
-    </div>
-  )
-}
-
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <ThemeProvider>
-        <ToastProvider>
+      <ThemeProvider storageKey="test-portal-theme">
+        <TooltipProvider>
+        <Toaster>
           <AuthProvider>
             <ErrorBoundary>
-              <Suspense fallback={<PageLoader />}>
+              <Suspense fallback={<Loading />}>
                 <Routes>
                   <Route
                     path="/admin/login"
@@ -72,11 +67,7 @@ export default function App() {
                   />
                   <Route
                     path="/admin"
-                    element={
-                      <RequireAuth>
-                        <AdminLayout />
-                      </RequireAuth>
-                    }
+                    element={<AppLayout />}
                   >
                     <Route index element={<Dashboard />} />
                     <Route path="categories" element={<Categories />} />
@@ -89,14 +80,20 @@ export default function App() {
                     <Route path="profiles/:id/edit" element={<TestProfileForm />} />
                     <Route path="candidates" element={<CandidateList />} />
                     <Route path="candidates/new" element={<CandidateForm />} />
+                    <Route path="candidates/bulk-update" element={<BulkPeopleUpdate />} />
                     <Route path="candidates/:id" element={<CandidateDetail />} />
                     <Route path="candidates/:id/edit" element={<CandidateForm />} />
                     <Route path="tests" element={<TestList />} />
                     <Route path="tests/new" element={<TestCreate />} />
+                    <Route path="tests/:id" element={<TestDetail />} />
                     <Route path="marking" element={<Marking />} />
                     <Route path="marking/:id" element={<MarkingDetail />} />
                     <Route path="results" element={<Results />} />
-                    <Route path="results/:id" element={<ResultDetail />} />
+                    <Route path="results/:id" element={<TestDetail />} />
+                    <Route path="reports" element={<Reports />} />
+                    <Route path="users" element={<Users />} />
+                    <Route path="audit-log" element={<AuditLog />} />
+                    <Route path="settings/lists" element={<Lists />} />
                   </Route>
                   <Route path="/candidate" element={<CandidateLogin />} />
                   <Route path="/candidate/:testId/instructions" element={<CandidateInstructions />} />
@@ -107,7 +104,8 @@ export default function App() {
               </Suspense>
             </ErrorBoundary>
           </AuthProvider>
-        </ToastProvider>
+        </Toaster>
+        </TooltipProvider>
       </ThemeProvider>
     </QueryClientProvider>
   )

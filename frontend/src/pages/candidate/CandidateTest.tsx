@@ -1,13 +1,34 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router'
-import { Flag, AlertTriangle, Sun, Moon, Menu, X, ImageIcon } from 'lucide-react'
-import { candidateApi } from '@/services/api'
-import { useTheme } from '@/context/useTheme'
+import { Link, useNavigate, useParams } from 'react-router'
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ArrowsOutIcon,
+  CheckCircleIcon,
+  CircleNotchIcon,
+  ClockIcon,
+  FlagIcon,
+  ImageIcon,
+  ListNumbersIcon,
+  WarningCircleIcon,
+  XIcon,
+} from '@phosphor-icons/react'
+import axios from 'axios'
+
+import { ThemeToggle } from '@/components/app/candidate-shell'
+import { ZoomableImage } from '@/components/app/image-lightbox'
+import { Loading } from '@/components/app/shared'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Kbd } from '@/components/ui/kbd'
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { Spinner } from '@/components/ui/spinner'
+import { Textarea } from '@/components/ui/textarea'
 import { getErrorMessage } from '@/lib/errors'
-import Button from '@/components/ui/Button'
-import ImageModal from '@/components/ui/ImageModal'
-import Modal from '@/components/ui/Modal'
-import Skeleton from '@/components/ui/Skeleton'
+import { cn, formatMarks } from '@/lib/utils'
+import { candidateApi } from '@/services/api'
+import { useIntegrityLog } from '@/hooks/use-integrity-log'
+import { toast } from '@/lib/toast'
 
 interface QuestionOption {
   id: number
@@ -31,7 +52,15 @@ interface Question {
   is_flagged: boolean
 }
 
+interface PendingAnswer {
+  selectedOptionId: number | null
+  descriptiveAnswer: string | null
+  /** File to upload, 'remove' to delete the saved image, undefined to leave it untouched. */
+  image?: File | 'remove'
+}
+
 interface TestData {
+  require_fullscreen?: boolean
   questions: Question[]
   remaining_seconds: number
   candidate_name: string
@@ -41,7 +70,6 @@ interface TestData {
 export default function CandidateTest() {
   const { testId } = useParams<{ testId: string }>()
   const navigate = useNavigate()
-  const { theme, toggle } = useTheme()
 
   const [data, setData] = useState<TestData | null>(null)
   const [currentIndex, setCurrentIndex] = useState(0)
@@ -50,21 +78,45 @@ export default function CandidateTest() {
   const [showSubmitConfirm, setShowSubmitConfirm] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
+  const [submitError, setSubmitError] = useState('')
   const [loading, setLoading] = useState(true)
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [pendingImagePreview, setPendingImagePreview] = useState<string | null>(null)
-  const [enlargedImage, setEnlargedImage] = useState<string | null>(null)
+  const [imagePreviews, setImagePreviews] = useState<Record<number, string>>({})
   const answerImageRef = useRef<HTMLInputElement>(null)
 
-  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const abortRef = useRef<AbortController | null>(null)
-  const lastAnswerRef = useRef<{
-    questionId: number
-    selectedOptionId: number | null
-    descriptiveAnswer: string | null
-    answerImage: File | null
-  } | null>(null)
+  const deadlineRef = useRef<number | null>(null)
+  const finishedRef = useRef(false)
+
+  // --- Save queue -----------------------------------------------------------------------
+  // Latest unsent edit per question. Every question keeps its own entry, so answering Q2
+  // quickly after Q1 never cancels Q1's save.
+  const pendingRef = useRef<Map<number, PendingAnswer>>(new Map())
+  // Per-question promise chain: saves for one question go out strictly in order, so a slow
+  // older request can never overwrite a newer answer on the server.
+  const chainsRef = useRef<Map<number, Promise<boolean>>>(new Map())
+  const inflightRef = useRef(0)
+  const failedRef = useRef<Set<number>>(new Set())
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const finish = useCallback(() => {
+    if (finishedRef.current) return
+    finishedRef.current = true
+    localStorage.removeItem(`test_${testId}_index`)
+    navigate(`/candidate/${testId}/complete`)
+  }, [testId, navigate])
+
+  const syncDeadline = useCallback((seconds: number) => {
+    deadlineRef.current = Date.now() + seconds * 1000
+    setRemainingSeconds(Math.max(0, seconds))
+  }, [])
+
+  const refreshSaveStatus = useCallback(() => {
+    if (inflightRef.current > 0) setSaveStatus('saving')
+    else if (pendingRef.current.size > 0 || failedRef.current.size > 0) setSaveStatus('unsaved')
+    else setSaveStatus('saved')
+  }, [])
 
   useEffect(() => {
     abortRef.current?.abort()
@@ -80,7 +132,7 @@ export default function CandidateTest() {
 
         if (!cancelled) {
           setData(res.data)
-          setRemainingSeconds(res.data.remaining_seconds)
+          syncDeadline(res.data.remaining_seconds)
 
           const savedIndex = localStorage.getItem(`test_${testId}_index`)
           if (savedIndex !== null) {
@@ -91,9 +143,9 @@ export default function CandidateTest() {
           }
         }
       } catch (err: unknown) {
-        if (err && typeof err === 'object' && 'name' in err && err.name === 'AbortError') return
-        if (err && typeof err === 'object' && 'status' in err && (err as { status?: number }).status === 408) {
-          navigate(`/candidate/${testId}/complete`)
+        if (axios.isCancel(err)) return
+        if (axios.isAxiosError(err) && err.response?.status === 408) {
+          finish()
           return
         }
         if (!cancelled) setError(getErrorMessage(err, 'Failed to load questions'))
@@ -106,59 +158,213 @@ export default function CandidateTest() {
     return () => {
       cancelled = true
     }
-  }, [testId, navigate])
+  }, [testId, finish, syncDeadline])
+
+  // sendAnswer (retry) and flushPending reference each other; break the cycle through a ref.
+  const flushRef = useRef<() => Promise<boolean>>(async () => true)
+  const scheduleFlush = useCallback((delay: number) => {
+    if (flushTimerRef.current) clearTimeout(flushTimerRef.current)
+    flushTimerRef.current = setTimeout(() => {
+      flushTimerRef.current = null
+      void flushRef.current()
+    }, delay)
+  }, [])
+
+  const sendAnswer = useCallback(
+    (questionId: number, answer: PendingAnswer): Promise<boolean> => {
+      const previous = chainsRef.current.get(questionId) ?? Promise.resolve(true)
+
+      const next = previous.then(async () => {
+        if (finishedRef.current) return false
+        inflightRef.current++
+        refreshSaveStatus()
+        try {
+          let res
+          if (answer.image instanceof File) {
+            const formData = new FormData()
+            formData.append('question_id', String(questionId))
+            if (answer.selectedOptionId) formData.append('selected_option_id', String(answer.selectedOptionId))
+            if (answer.descriptiveAnswer) formData.append('descriptive_answer', answer.descriptiveAnswer)
+            formData.append('answer_image', answer.image)
+            // PHP only parses multipart bodies on POST, so spoof the PUT.
+            formData.append('_method', 'PUT')
+            res = await candidateApi.post(`/candidate/${testId}/answer`, formData, {
+              headers: { 'Content-Type': 'multipart/form-data' },
+            })
+          } else {
+            res = await candidateApi.put(`/candidate/${testId}/answer`, {
+              question_id: questionId,
+              selected_option_id: answer.selectedOptionId,
+              descriptive_answer: answer.descriptiveAnswer,
+              ...(answer.image === 'remove' ? { remove_answer_image: true } : {}),
+            })
+          }
+
+          failedRef.current.delete(questionId)
+          if (answer.image !== undefined) {
+            const savedImagePath: string | null = res.data.answer_image_path ?? null
+            setData((prev) =>
+              prev && {
+                ...prev,
+                questions: prev.questions.map((q) =>
+                  q.id === questionId ? { ...q, answer_image_path: savedImagePath } : q,
+                ),
+              },
+            )
+            setImagePreviews((prev) => {
+              if (!(questionId in prev)) return prev
+              URL.revokeObjectURL(prev[questionId])
+              const rest = { ...prev }
+              delete rest[questionId]
+              return rest
+            })
+          }
+          return true
+        } catch (err: unknown) {
+          if (axios.isAxiosError(err) && err.response?.status === 408) {
+            finish()
+            return false
+          }
+          // Validation errors won't succeed on retry; anything else (network, 5xx, 429) is
+          // re-queued unless the candidate has already made a newer edit to this question.
+          const status = axios.isAxiosError(err) ? err.response?.status : undefined
+          if (status !== 422) {
+            failedRef.current.add(questionId)
+            if (!pendingRef.current.has(questionId)) {
+              pendingRef.current.set(questionId, answer)
+            }
+            scheduleFlush(3000)
+          }
+          return false
+        } finally {
+          inflightRef.current--
+          refreshSaveStatus()
+        }
+      })
+
+      chainsRef.current.set(questionId, next)
+      return next
+    },
+    [testId, finish, refreshSaveStatus, scheduleFlush],
+  )
+
+  /** Send every pending edit now. Resolves true only if all saves (including earlier in-flight ones) succeeded. */
+  const flushPending = useCallback(async (): Promise<boolean> => {
+    if (flushTimerRef.current) {
+      clearTimeout(flushTimerRef.current)
+      flushTimerRef.current = null
+    }
+    const entries = [...pendingRef.current.entries()]
+    pendingRef.current.clear()
+    entries.forEach(([questionId, answer]) => sendAnswer(questionId, answer))
+    refreshSaveStatus()
+
+    const results = await Promise.all([...chainsRef.current.values()])
+    return results.every(Boolean) && failedRef.current.size === 0 && pendingRef.current.size === 0
+  }, [sendAnswer, refreshSaveStatus])
+
+  useEffect(() => {
+    flushRef.current = flushPending
+  }, [flushPending])
+
+  const queueAnswer = useCallback(
+    (questionId: number, answer: PendingAnswer, delay: number) => {
+      const existing = pendingRef.current.get(questionId)
+      // A pending image action must survive a later text edit to the same question.
+      const image = answer.image !== undefined ? answer.image : existing?.image
+      pendingRef.current.set(questionId, { ...answer, image })
+      refreshSaveStatus()
+      scheduleFlush(delay)
+    },
+    [refreshSaveStatus, scheduleFlush],
+  )
 
   useEffect(() => {
     return () => {
       abortRef.current?.abort()
-      if (autosaveTimerRef.current) {
-        clearTimeout(autosaveTimerRef.current)
-      }
+      if (flushTimerRef.current) clearTimeout(flushTimerRef.current)
     }
   }, [])
 
   useEffect(() => {
     const handler = (e: BeforeUnloadEvent) => {
+      if (finishedRef.current) return
+      // Best effort: push anything pending before the tab goes away.
+      void flushPending()
       e.preventDefault()
       e.returnValue = ''
     }
     window.addEventListener('beforeunload', handler)
     return () => window.removeEventListener('beforeunload', handler)
-  }, [])
+  }, [flushPending])
+
+  // --- Timer --------------------------------------------------------------------------
+  // Remaining time is derived from an absolute deadline (not decremented per tick), so
+  // background-tab timer throttling can't make the clock drift, and it is re-synced with
+  // the server periodically and whenever the tab becomes visible again.
+  const hasData = data !== null
 
   useEffect(() => {
-    if (loading || !data) return
-    if (remainingSeconds > 0) return
+    if (loading || !hasData) return
+
+    const resync = async () => {
+      try {
+        const res = await candidateApi.get(`/candidate/${testId}/time`)
+        if (res.data.status !== 'in_progress') {
+          finish()
+          return
+        }
+        syncDeadline(res.data.remaining_seconds)
+      } catch {
+        /* keep local estimate */
+      }
+    }
+
+    const interval = setInterval(resync, 30_000)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void resync()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [loading, hasData, testId, finish, syncDeadline])
+
+  const expirySubmitRef = useRef(false)
+
+  useEffect(() => {
+    if (loading || !hasData) return
+    if (remainingSeconds > 0 || expirySubmitRef.current) return
+    expirySubmitRef.current = true
 
     const submitOnExpiry = async () => {
+      // Server accepts saves for a short grace period after the deadline.
+      await flushPending()
       try {
         await candidateApi.post(`/candidate/${testId}/submit`)
       } catch {
         /* server may have already auto-submitted */
       }
-      navigate(`/candidate/${testId}/complete`)
+      finish()
     }
-    submitOnExpiry()
-  }, [remainingSeconds, loading, data, testId, navigate])
+    void submitOnExpiry()
+  }, [remainingSeconds, loading, hasData, testId, finish, flushPending])
 
   const isActive = remainingSeconds > 0
 
   useEffect(() => {
-    if (loading || !data || !isActive) return
+    if (loading || !hasData || !isActive) return
 
     countdownRef.current = setInterval(() => {
-      setRemainingSeconds((prev) => {
-        if (prev <= 1) {
-          return 0
-        }
-        return prev - 1
-      })
+      if (deadlineRef.current === null) return
+      setRemainingSeconds(Math.max(0, Math.ceil((deadlineRef.current - Date.now()) / 1000)))
     }, 1000)
 
     return () => {
       if (countdownRef.current) clearInterval(countdownRef.current)
     }
-  }, [loading, data, isActive])
+  }, [loading, hasData, isActive])
 
   const formatTime = (seconds: number) => {
     const h = Math.floor(seconds / 3600)
@@ -166,58 +372,6 @@ export default function CandidateTest() {
     const s = seconds % 60
     return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`
   }
-
-  const saveAnswer = useCallback(
-    async (questionId: number, selectedOptionId: number | null, descriptiveAnswer: string | null, answerImage: File | null = null) => {
-      setSaveStatus('saving')
-      try {
-        const hasImage = answerImage instanceof File
-        let res
-        if (hasImage) {
-          const formData = new FormData()
-          formData.append('question_id', String(questionId))
-          if (selectedOptionId) formData.append('selected_option_id', String(selectedOptionId))
-          if (descriptiveAnswer) formData.append('descriptive_answer', descriptiveAnswer)
-          formData.append('answer_image', answerImage)
-          res = await candidateApi.put(`/candidate/${testId}/answer`, formData, {
-            headers: { 'Content-Type': 'multipart/form-data' },
-          })
-        } else {
-          res = await candidateApi.put(`/candidate/${testId}/answer`, {
-            question_id: questionId,
-            selected_option_id: selectedOptionId,
-            descriptive_answer: descriptiveAnswer,
-          })
-        }
-
-        const savedImagePath = res.data.answer_image_path ?? null
-
-        setSaveStatus('saved')
-        setData((prev) => {
-          if (!prev) return prev
-          return {
-            ...prev,
-            questions: prev.questions.map((q) =>
-              q.id === questionId
-                ? { ...q, selected_option_id: selectedOptionId, descriptive_answer: descriptiveAnswer, answer_image_path: savedImagePath }
-                : q,
-            ),
-          }
-        })
-      } catch (err: unknown) {
-        if (err && typeof err === 'object' && 'response' in err) {
-          const axiosErr = err as { response?: { status?: number } }
-          if (axiosErr.response?.status === 408) {
-            navigate(`/candidate/${testId}/complete`)
-            return
-          }
-        }
-        if (err && typeof err === 'object' && 'name' in err && err.name === 'AbortError') return
-        setSaveStatus('unsaved')
-      }
-    },
-    [testId, navigate],
-  )
 
   const handleAnswerChange = useCallback(
     (questionId: number, selectedOptionId: number | null, descriptiveAnswer: string | null) => {
@@ -233,19 +387,10 @@ export default function CandidateTest() {
         }
       })
 
-      setSaveStatus('unsaved')
-
-      if (autosaveTimerRef.current) {
-        clearTimeout(autosaveTimerRef.current)
-      }
-
-      autosaveTimerRef.current = setTimeout(() => {
-        saveAnswer(questionId, selectedOptionId, descriptiveAnswer, lastAnswerRef.current?.answerImage ?? null)
-      }, 1000)
-
-      lastAnswerRef.current = { questionId, selectedOptionId, descriptiveAnswer, answerImage: lastAnswerRef.current?.answerImage ?? null }
+      // MCQ clicks save almost immediately; typing is debounced.
+      queueAnswer(questionId, { selectedOptionId, descriptiveAnswer }, selectedOptionId !== null ? 300 : 1000)
     },
-    [saveAnswer],
+    [queueAnswer],
   )
 
   const handleFlag = async (questionId: number) => {
@@ -270,66 +415,76 @@ export default function CandidateTest() {
   const handleSubmit = async () => {
     setSubmitting(true)
     try {
-      if (autosaveTimerRef.current) {
-        clearTimeout(autosaveTimerRef.current)
-        autosaveTimerRef.current = null
+      const allSaved = await flushPending()
+      if (!allSaved && !finishedRef.current) {
+        setSubmitError('Some answers could not be saved. Check your connection and try again.')
+        return
       }
-
-      if (lastAnswerRef.current) {
-        const { questionId, selectedOptionId, descriptiveAnswer, answerImage } = lastAnswerRef.current
-        await saveAnswer(questionId, selectedOptionId, descriptiveAnswer, answerImage)
-      }
+      if (finishedRef.current) return
 
       await candidateApi.post(`/candidate/${testId}/submit`)
-      localStorage.removeItem(`test_${testId}_index`)
-      navigate(`/candidate/${testId}/complete`)
+      finish()
     } catch (err: unknown) {
-      setError(getErrorMessage(err, 'Failed to submit'))
+      setSubmitError(getErrorMessage(err, 'Failed to submit'))
     } finally {
       setSubmitting(false)
-      setShowSubmitConfirm(false)
     }
   }
 
   const handleAnswerImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
+    if (answerImageRef.current) answerImageRef.current.value = ''
     if (!file || !currentQuestion) return
 
-    const previewUrl = URL.createObjectURL(file)
-    setPendingImagePreview(previewUrl)
+    const questionId = currentQuestion.id
+    setImagePreviews((prev) => {
+      if (prev[questionId]) URL.revokeObjectURL(prev[questionId])
+      return { ...prev, [questionId]: URL.createObjectURL(file) }
+    })
 
-    if (lastAnswerRef.current) {
-      lastAnswerRef.current = { ...lastAnswerRef.current, answerImage: file }
-    }
-
-    setSaveStatus('unsaved')
-    if (autosaveTimerRef.current) {
-      clearTimeout(autosaveTimerRef.current)
-    }
-    autosaveTimerRef.current = setTimeout(() => {
-      saveAnswer(
-        currentQuestion.id,
-        currentQuestion.selected_option_id,
-        currentQuestion.descriptive_answer,
-        file,
-      )
-    }, 1000)
-
-    if (answerImageRef.current) answerImageRef.current.value = ''
+    queueAnswer(
+      questionId,
+      {
+        selectedOptionId: currentQuestion.selected_option_id,
+        descriptiveAnswer: currentQuestion.descriptive_answer,
+        image: file,
+      },
+      0,
+    )
   }
 
   const handleAnswerImageRemove = () => {
-    if (pendingImagePreview) {
-      URL.revokeObjectURL(pendingImagePreview)
-    }
-    setPendingImagePreview(null)
+    if (!currentQuestion) return
+    const questionId = currentQuestion.id
 
-    if (lastAnswerRef.current) {
-      lastAnswerRef.current = { ...lastAnswerRef.current, answerImage: null }
-    }
+    setImagePreviews((prev) => {
+      if (!prev[questionId]) return prev
+      URL.revokeObjectURL(prev[questionId])
+      const rest = { ...prev }
+      delete rest[questionId]
+      return rest
+    })
+    setData((prev) =>
+      prev && {
+        ...prev,
+        questions: prev.questions.map((q) => (q.id === questionId ? { ...q, answer_image_path: null } : q)),
+      },
+    )
+
+    queueAnswer(
+      questionId,
+      {
+        selectedOptionId: currentQuestion.selected_option_id,
+        descriptiveAnswer: currentQuestion.descriptive_answer,
+        image: 'remove',
+      },
+      0,
+    )
   }
 
   const goToQuestion = (index: number) => {
+    // Don't leave an edit sitting in the debounce window when moving on.
+    void flushPending()
     setCurrentIndex(index)
     localStorage.setItem(`test_${testId}_index`, index.toString())
     setSidebarOpen(false)
@@ -341,60 +496,62 @@ export default function CandidateTest() {
   const flaggedCount = data?.questions.filter((q) => q.is_flagged).length ?? 0
   const isWarning = remainingSeconds <= 300 && remainingSeconds > 0
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-900">
-        <header className="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 px-4 py-2.5 flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <Skeleton className="h-4 w-32" />
-            <Skeleton className="h-3 w-20" />
-          </div>
-          <div className="flex items-center gap-4">
-            <Skeleton className="h-6 w-24" />
-            <Skeleton className="h-4 w-16" />
-            <Skeleton className="h-8 w-24 rounded-lg" />
-          </div>
-        </header>
-        <div className="flex flex-1 overflow-hidden">
-          <aside className="w-64 bg-white dark:bg-slate-800 border-r border-slate-200 dark:border-slate-700 p-4 hidden md:block">
-            <Skeleton className="h-3 w-40 mb-4" />
-            {[...Array(6)].map((_, i) => (
-              <div key={i} className="flex items-center gap-2 mb-2">
-                <Skeleton className="h-7 w-7 rounded-full" />
-                <Skeleton className="h-4 flex-1" />
-              </div>
-            ))}
-          </aside>
-          <main className="flex-1 p-6">
-            <div className="max-w-3xl mx-auto space-y-4">
-              <div className="flex items-center gap-2">
-                <Skeleton className="h-5 w-24" />
-                <Skeleton className="h-4 w-32" />
-              </div>
-              <Skeleton className="h-40 w-full rounded-xl" />
-              <div className="space-y-2.5">
-                {[...Array(4)].map((_, i) => (
-                  <Skeleton key={i} className="h-14 w-full rounded-xl" />
-                ))}
-              </div>
-              <div className="flex justify-between mt-6">
-                <Skeleton className="h-10 w-24" />
-                <Skeleton className="h-10 w-24" />
-              </div>
-            </div>
-          </main>
-        </div>
-      </div>
-    )
+  // Keyboard: A–D / 1–4 answer the current MCQ, ←/→ move, F flags. Ignored while typing.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!data || !currentQuestion || showSubmitConfirm || e.ctrlKey || e.metaKey || e.altKey) return
+      const target = e.target as HTMLElement
+      if (target.closest('input, textarea, [contenteditable="true"], [role="dialog"]')) return
+      const key = e.key.toLowerCase()
+      if (key === 'arrowright' && currentIndex < data.questions.length - 1) goToQuestion(currentIndex + 1)
+      else if (key === 'arrowleft' && currentIndex > 0) goToQuestion(currentIndex - 1)
+      else if (key === 'f') void handleFlag(currentQuestion.id)
+      else if (currentQuestion.type === 'mcq') {
+        const index = 'abcd'.indexOf(key) >= 0 ? 'abcd'.indexOf(key) : '1234'.indexOf(key)
+        const option = index >= 0 ? currentQuestion.options[index] : undefined
+        if (option) handleAnswerChange(currentQuestion.id, option.id, null)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
+  const { allowNextBlur, logEvent } = useIntegrityLog({
+    testId,
+    active: !loading && hasData && remainingSeconds > 0,
+    questionNumber: () => currentIndex + 1,
+    onLeftAndReturned: (seconds) =>
+      toast.warning('You left the test', `Away for ${seconds < 60 ? `${seconds}s` : `${Math.round(seconds / 60)} min`}. Leaving the test window is recorded.`),
+  })
+
+  const fullscreenRequired = Boolean(data?.require_fullscreen) && remainingSeconds > 0
+  const [isFullscreen, setIsFullscreen] = useState(() => Boolean(document.fullscreenElement))
+  useEffect(() => {
+    if (!fullscreenRequired) return
+    const onChange = () => {
+      const now = Boolean(document.fullscreenElement)
+      setIsFullscreen(now)
+      if (!now) logEvent('fullscreen_exit')
+    }
+    document.addEventListener('fullscreenchange', onChange)
+    return () => document.removeEventListener('fullscreenchange', onChange)
+  }, [fullscreenRequired, logEvent])
+
+  const enterFullscreen = () => {
+    document.documentElement.requestFullscreen?.().catch(() => toast.error('Full screen was blocked', 'Allow full screen for this site, then try again.'))
   }
+
+  if (loading) return <Loading label="Loading your test…" />
 
   if (error) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-900">
-        <div className="text-center">
-          <AlertTriangle className="mx-auto h-10 w-10 text-rose-500 mb-4" />
-          <p className="text-rose-600 dark:text-rose-400 mb-4">{error}</p>
-          <Button onClick={() => navigate('/candidate')}>Back to Login</Button>
+      <div className="flex min-h-svh items-center justify-center bg-muted/30 p-4">
+        <div className="max-w-sm text-center">
+          <WarningCircleIcon className="mx-auto mb-3 size-8 text-destructive" />
+          <p className="text-sm">{error}</p>
+          <Button variant="outline" className="mt-4" nativeButton={false} render={<Link to="/candidate" />}>
+            Back to sign-in
+          </Button>
         </div>
       </div>
     )
@@ -402,324 +559,364 @@ export default function CandidateTest() {
 
   if (!data || !currentQuestion) return null
 
+  const isAnswered = (q: Question) => Boolean(q.selected_option_id || q.descriptive_answer || q.answer_image_path)
+  const unanswered = data.questions.map((q, i) => (isAnswered(q) ? -1 : i)).filter((i) => i >= 0)
+  const flagged = data.questions.map((q, i) => (q.is_flagged ? i : -1)).filter((i) => i >= 0)
+  const isCritical = remainingSeconds <= 60
+  const isLast = currentIndex === data.questions.length - 1
+
+  // Group the navigator by section, keeping question order.
+  const sections: { category: string; items: { q: Question; index: number }[] }[] = []
+  data.questions.forEach((q, index) => {
+    const last = sections[sections.length - 1]
+    if (last && last.category === q.category) last.items.push({ q, index })
+    else sections.push({ category: q.category, items: [{ q, index }] })
+  })
+
+  const navigator = (
+    <div className="grid gap-4">
+      <div className="grid grid-cols-2 gap-2 text-center text-xs">
+        <div className="rounded-md border px-2 py-1.5">
+          <div className="text-sm font-semibold tabular-nums">
+            {answeredCount}/{data.questions.length}
+          </div>
+          <div className="text-muted-foreground">answered</div>
+        </div>
+        <div className="rounded-md border px-2 py-1.5">
+          <div className="text-sm font-semibold tabular-nums">{flaggedCount}</div>
+          <div className="text-muted-foreground">flagged</div>
+        </div>
+      </div>
+      {sections.map((section) => (
+        <div key={section.category}>
+          <div className="mb-1.5 text-xs font-medium text-muted-foreground">{section.category}</div>
+          <div className="grid grid-cols-6 gap-1.5">
+            {section.items.map(({ q, index }) => (
+              <button
+                key={q.id}
+                type="button"
+                onClick={() => goToQuestion(index)}
+                aria-label={`Question ${index + 1}${isAnswered(q) ? ', answered' : ''}${q.is_flagged ? ', flagged' : ''}`}
+                aria-current={index === currentIndex ? 'step' : undefined}
+                className={cn(
+                  'relative flex aspect-square items-center justify-center rounded-md border text-xs font-medium tabular-nums transition-colors',
+                  index === currentIndex
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : isAnswered(q)
+                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-800 hover:bg-emerald-500/25 dark:text-emerald-300'
+                      : 'hover:bg-muted',
+                )}
+              >
+                {index + 1}
+                {q.is_flagged && <FlagIcon weight="fill" className="absolute -top-1 -right-1 size-3 text-amber-500" />}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      <div className="grid gap-1 border-t pt-3 text-xs text-muted-foreground">
+        <span className="flex items-center gap-2">
+          <span className="size-3 rounded-sm border border-emerald-500/40 bg-emerald-500/15" /> Answered
+        </span>
+        <span className="flex items-center gap-2">
+          <span className="size-3 rounded-sm border" /> Not answered
+        </span>
+        <span className="flex items-center gap-2">
+          <FlagIcon weight="fill" className="size-3 text-amber-500" /> Flagged for review
+        </span>
+        <p className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-2 text-amber-800 dark:text-amber-300">
+          Stay on this page. Switching tabs or windows, and copy/paste, are recorded and shown to the hiring team.
+        </p>
+        <div className="mt-2 hidden gap-1 border-t pt-3 lg:grid">
+          <span className="font-medium">Keyboard</span>
+          <span className="flex items-center gap-1">
+            <Kbd>A</Kbd>–<Kbd>D</Kbd> choose an answer
+          </span>
+          <span className="flex items-center gap-1">
+            <Kbd>←</Kbd>
+            <Kbd>→</Kbd> previous / next
+          </span>
+          <span className="flex items-center gap-1">
+            <Kbd>F</Kbd> flag for review
+          </span>
+        </div>
+      </div>
+    </div>
+  )
+
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-900 flex flex-col">
-      <header className="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 px-4 py-2.5 flex items-center justify-between sticky top-0 z-30 shadow-xs">
-        <div className="flex items-center gap-4">
-          <button
-            onClick={() => setSidebarOpen(!sidebarOpen)}
-            className="md:hidden rounded-lg p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
-            aria-label="Toggle sidebar"
-          >
-            {sidebarOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-          </button>
-          <span className="font-medium text-slate-900 dark:text-slate-100 text-sm">{data.candidate_name}</span>
-          <span className="text-xs text-slate-400 dark:text-slate-500 font-mono">{data.test_id}</span>
+    <div className="flex min-h-svh flex-col bg-muted/30">
+      <header className="sticky top-0 z-30 flex h-12 items-center gap-2 border-b bg-background/95 px-3 backdrop-blur">
+        <Button variant="ghost" size="icon" className="md:hidden" aria-label="Question list" onClick={() => setSidebarOpen(true)}>
+          <ListNumbersIcon />
+        </Button>
+        <div className="min-w-0 leading-tight">
+          <div className="truncate text-sm font-semibold">{data.candidate_name}</div>
+          <div className="font-mono text-[0.65rem] text-muted-foreground">{data.test_id}</div>
         </div>
-
-        <div className="flex items-center gap-4">
-          <div
-            className={`text-xs font-medium px-3 py-1.5 rounded-lg transition-colors ${
-              isWarning
-                ? 'bg-rose-100 dark:bg-rose-900/30 text-rose-700 dark:text-rose-400 animate-pulse'
-                : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-            }`}
-          >
-            Time: {formatTime(remainingSeconds)}
-          </div>
-
-          <div className="flex items-center gap-1">
-            {saveStatus === 'saving' && (
-              <span className="text-xs text-slate-400 dark:text-slate-500">Saving...</span>
-            )}
-            {saveStatus === 'saved' && (
-              <span className="text-xs text-emerald-600 dark:text-emerald-400">Saved</span>
-            )}
-            {saveStatus === 'unsaved' && (
-              <span className="text-xs text-amber-500">Unsaved</span>
-            )}
-          </div>
-
-          <button
-            onClick={toggle}
-            className="rounded-lg p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 hover:text-slate-900 dark:hover:text-white transition-colors"
-            aria-label="Toggle theme"
-          >
-            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </button>
-
-          <Button variant="danger" size="sm" onClick={() => setShowSubmitConfirm(true)}>
-            Submit Test
-          </Button>
+        <div className="flex-1" />
+        <SaveIndicator status={saveStatus} />
+        <div
+          role="timer"
+          aria-live={isWarning ? 'polite' : 'off'}
+          title="Time remaining"
+          className={cn(
+            'flex items-center gap-1.5 rounded-md px-2 py-1 font-mono text-sm font-semibold tabular-nums',
+            isCritical ? 'animate-pulse bg-destructive/15 text-destructive' : isWarning ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400' : 'bg-muted',
+          )}
+        >
+          <ClockIcon className="size-4" />
+          {formatTime(remainingSeconds)}
         </div>
+        <ThemeToggle />
+        <Button size="sm" onClick={() => setShowSubmitConfirm(true)}>
+          Submit
+        </Button>
       </header>
 
-      <div className="flex flex-1 overflow-hidden">
-        {sidebarOpen && (
-          <div
-            className="fixed inset-0 bg-black/50 z-30 md:hidden"
-            onClick={() => setSidebarOpen(false)}
-          />
-        )}
-        <aside className={`w-64 bg-white dark:bg-slate-800 border-r border-slate-200 dark:border-slate-700 overflow-y-auto flex-shrink-0 p-4 fixed inset-y-0 left-0 z-40 transition-transform duration-250 ease-out md:static md:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
-          <div className="mb-4">
-            <div className="text-[10px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-2">
-              Questions ({answeredCount}/{data.questions.length} answered, {flaggedCount} flagged)
-            </div>
-          </div>
+      <div className="flex flex-1">
+        <aside className="sticky top-12 hidden h-[calc(100svh-3rem)] w-64 shrink-0 overflow-y-auto border-r bg-background p-4 md:block">{navigator}</aside>
+        <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
+          <SheetContent side="left" className="w-72 overflow-y-auto p-4">
+            <SheetHeader className="p-0 pb-2">
+              <SheetTitle>Questions</SheetTitle>
+            </SheetHeader>
+            {navigator}
+          </SheetContent>
+        </Sheet>
 
-          <div className="space-y-0.5">
-            {data.questions.map((q, i) => {
-              const isAnswered = !!(q.selected_option_id || q.descriptive_answer)
-              const isCurrent = i === currentIndex
-              return (
-                <button
-                  key={q.id}
-                  onClick={() => goToQuestion(i)}
-                  className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm transition-all duration-150 ${
-                    isCurrent
-                      ? 'bg-primary-600 text-white shadow-sm'
-                      : isAnswered
-                        ? 'bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/30'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  <span
-                    className={`w-5 h-5 flex items-center justify-center rounded-full text-[10px] font-medium ${
-                      isCurrent ? 'bg-white/20' : 'bg-slate-200/60 dark:bg-slate-600/60'
-                    }`}
-                  >
-                    {i + 1}
-                  </span>
-                  <span className="truncate flex-1 text-left">
-                    {q.text.substring(0, 50)}
-                    {q.text.length > 50 ? '...' : ''}
-                  </span>
-                  {q.is_flagged && (
-                    <Flag className="h-3 w-3 text-amber-500 fill-amber-500" />
-                  )}
-                </button>
-              )
-            })}
-          </div>
-
-          <div className="mt-5 space-y-1.5">
-            <div className="flex items-center gap-2 text-[11px] text-slate-400 dark:text-slate-500">
-              <span className="w-2.5 h-2.5 rounded bg-emerald-100 dark:bg-emerald-900/30 border border-emerald-300 dark:border-emerald-700"></span>
-              Answered
+        <main className="relative min-w-0 flex-1 px-4 py-6 md:px-8">
+          {fullscreenRequired && !isFullscreen && (
+            // The questions stay hidden until the test is back in full screen; the timer keeps running.
+            <div className="absolute inset-0 z-20 flex items-start justify-center bg-background/95 px-4 pt-24 backdrop-blur-md">
+              <div className="max-w-sm rounded-xl border bg-card p-6 text-center shadow-sm">
+                <ArrowsOutIcon className="mx-auto mb-3 size-8 text-primary" />
+                <h2 className="font-semibold">This test runs in full screen</h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Questions are hidden until you return to full screen. Leaving full screen is recorded. Your timer keeps running.
+                </p>
+                <Button className="mt-4" onClick={enterFullscreen}>
+                  <ArrowsOutIcon /> Enter full screen
+                </Button>
+              </div>
             </div>
-            <div className="flex items-center gap-2 text-[11px] text-slate-400 dark:text-slate-500">
-              <span className="w-2.5 h-2.5 rounded bg-slate-100 dark:bg-slate-700 border border-slate-300 dark:border-slate-600"></span>
-              Unanswered
-            </div>
-            <div className="flex items-center gap-2 text-[11px] text-slate-400 dark:text-slate-500">
-              <Flag className="h-3 w-3 text-amber-500" />
-              Flagged
-            </div>
-          </div>
-        </aside>
-
-        <main className="flex-1 overflow-y-auto p-6">
-          <div className="max-w-3xl mx-auto">
-            <div className="flex items-center justify-between mb-5">
-              <div className="flex items-center gap-2.5">
-                <span className="bg-primary-50 dark:bg-primary-900/20 text-primary-700 dark:text-primary-400 text-[11px] font-medium px-2 py-0.5 rounded-full">
-                  {currentQuestion.category}
-                </span>
-                <span className="text-sm text-slate-500 dark:text-slate-400">
+          )}
+          <div className="mx-auto max-w-3xl">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="text-sm">
+                <span className="font-semibold">
                   Question {currentIndex + 1} of {data.questions.length}
                 </span>
-                <span className="text-xs text-slate-400 dark:text-slate-500">
-                  ({currentQuestion.marks}{' '}
-                  {currentQuestion.marks === 1 ? 'mark' : 'marks'})
+                <span className="text-muted-foreground">
+                  {' '}
+                  · {currentQuestion.category} · {formatMarks(currentQuestion.marks)} {Number(currentQuestion.marks) === 1 ? 'mark' : 'marks'}
                 </span>
               </div>
-
-              <button
+              <Button
+                variant={currentQuestion.is_flagged ? 'secondary' : 'ghost'}
+                size="sm"
+                aria-pressed={currentQuestion.is_flagged}
                 onClick={() => handleFlag(currentQuestion.id)}
-                className={`p-1.5 rounded-lg transition-all duration-150 ${
-                  currentQuestion.is_flagged
-                    ? 'text-amber-500 bg-amber-50'
-                    : 'text-slate-400 hover:text-amber-500 hover:bg-amber-50'
-                }`}
-                title={
-                  currentQuestion.is_flagged ? 'Remove flag' : 'Flag for review'
-                }
+                className={cn(currentQuestion.is_flagged && 'text-amber-700 dark:text-amber-400')}
               >
-                <Flag
-                  className={`h-4 w-4 ${currentQuestion.is_flagged ? 'fill-amber-500' : ''}`}
-                />
-              </button>
+                <FlagIcon weight={currentQuestion.is_flagged ? 'fill' : 'regular'} />
+                {currentQuestion.is_flagged ? 'Flagged' : 'Flag for review'}
+              </Button>
             </div>
 
-            <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-5 mb-5 shadow-xs">
-              <p className="text-slate-900 dark:text-slate-100 text-sm leading-relaxed whitespace-pre-wrap">
-                {currentQuestion.text}
-              </p>
+            <div className="mb-4 rounded-xl border bg-card p-5 shadow-xs">
+              <p className="text-[0.95rem] leading-relaxed whitespace-pre-wrap">{currentQuestion.text}</p>
               {currentQuestion.image_path && (
-                <img
-                  src={`/storage/${currentQuestion.image_path}`}
-                  alt="Question"
-                  className="mt-3 max-w-full rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer hover:opacity-80 transition-opacity"
-                  onClick={() => setEnlargedImage(`/storage/${currentQuestion.image_path}`)}
-                />
+                <ZoomableImage src={`/storage/${currentQuestion.image_path}`} alt="Question image" className="mt-3 max-h-80" />
               )}
             </div>
 
             {currentQuestion.type === 'mcq' ? (
-              <div className="space-y-2.5">
-                {currentQuestion.options.map((option) => (
-                  <div
-                    key={option.id}
-                    className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-all duration-150 ${
-                      currentQuestion.selected_option_id === option.id
-                        ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20 shadow-xs'
-                        : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600 bg-white dark:bg-slate-800'
-                    }`}
-                    onClick={() =>
-                      handleAnswerChange(currentQuestion.id, option.id, null)
-                    }
-                  >
-                    <input
-                      type="radio"
-                      name={`question_${currentQuestion.id}`}
-                      checked={currentQuestion.selected_option_id === option.id}
-                      onChange={() =>
-                        handleAnswerChange(currentQuestion.id, option.id, null)
-                      }
-                      className="mt-0.5 h-4 w-4 text-primary-600 border-slate-300 focus:ring-primary-500"
-                    />
-                    <div className="flex-1">
-                      <span className="font-medium text-slate-600 dark:text-slate-300 mr-2 text-sm">
-                        {option.label}.
-                      </span>
-                      <span className="text-sm text-slate-900 dark:text-slate-100">{option.text}</span>
-                    </div>
-                    {option.image_path && (
-                      <img
-                        src={`/storage/${option.image_path}`}
-                        alt={`Option ${option.label}`}
-                        className="max-h-16 rounded cursor-pointer hover:opacity-80 transition-opacity"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          setEnlargedImage(`/storage/${option.image_path}`)
-                        }}
+              <div role="radiogroup" aria-label="Answer options" className="grid gap-2">
+                {currentQuestion.options.map((option) => {
+                  const selected = currentQuestion.selected_option_id === option.id
+                  return (
+                    <label
+                      key={option.id}
+                      className={cn(
+                        'flex cursor-pointer items-start gap-3 rounded-xl border bg-card p-3.5 transition-colors',
+                        selected ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'hover:border-foreground/20 hover:bg-muted/40',
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        className="sr-only"
+                        name={`question_${currentQuestion.id}`}
+                        checked={selected}
+                        onChange={() => handleAnswerChange(currentQuestion.id, option.id, null)}
                       />
-                    )}
-                  </div>
-                ))}
+                      <span
+                        className={cn(
+                          'flex size-6 shrink-0 items-center justify-center rounded-full border text-xs font-semibold',
+                          selected ? 'border-primary bg-primary text-primary-foreground' : 'text-muted-foreground',
+                        )}
+                      >
+                        {option.label}
+                      </span>
+                      <span className="flex-1 pt-0.5 text-sm">{option.text}</span>
+                      {option.image_path && <ZoomableImage src={`/storage/${option.image_path}`} alt={`Option ${option.label}`} className="max-h-20" />}
+                    </label>
+                  )
+                })}
               </div>
             ) : (
-              <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-3 shadow-xs">
-                <textarea
+              <div className="rounded-xl border bg-card p-3 shadow-xs">
+                <Textarea
                   value={currentQuestion.descriptive_answer || ''}
-                  onChange={(e) =>
-                    handleAnswerChange(currentQuestion.id, null, e.target.value)
-                  }
-                  placeholder="Type your answer here..."
-                  rows={8}
-                  className="w-full border-0 focus:ring-0 resize-y text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+                  onChange={(e) => handleAnswerChange(currentQuestion.id, null, e.target.value)}
+                  placeholder="Type your answer here…"
+                  rows={10}
+                  aria-label="Your answer"
+                  className="resize-y border-0 shadow-none focus-visible:ring-0"
                 />
-                <div className="mt-2 border-t border-slate-100 dark:border-slate-700 pt-2">
-                  <input
-                    ref={answerImageRef}
-                    type="file"
-                    accept="image/jpeg,image/png"
-                    onChange={handleAnswerImageSelect}
-                    className="hidden"
-                  />
-                  {(pendingImagePreview || currentQuestion.answer_image_path) ? (
-                    <div className="relative inline-block">
-                      <img
-                        src={pendingImagePreview || `/storage/${currentQuestion.answer_image_path}`}
-                        alt="Answer attachment"
-                        className="max-h-32 rounded-lg border border-slate-200 dark:border-slate-700"
+                <div className="mt-2 flex flex-wrap items-center gap-3 border-t pt-2">
+                  <input ref={answerImageRef} type="file" accept="image/jpeg,image/png" onChange={handleAnswerImageSelect} className="hidden" />
+                  {imagePreviews[currentQuestion.id] || currentQuestion.answer_image_path ? (
+                    <div className="relative">
+                      <ZoomableImage
+                        src={imagePreviews[currentQuestion.id] || `/storage/${currentQuestion.answer_image_path}`}
+                        alt="Your attached image"
+                        className="max-h-32"
                       />
-                      <button
+                      <Button
                         type="button"
+                        variant="outline"
+                        size="icon-xs"
+                        className="absolute -top-2 -right-2 rounded-full bg-background"
+                        aria-label="Remove attached image"
                         onClick={handleAnswerImageRemove}
-                        className="absolute -top-2 -right-2 bg-rose-500 text-white rounded-full p-1 hover:bg-rose-600 transition-colors"
                       >
-                        <X className="h-3 w-3" />
-                      </button>
+                        <XIcon />
+                      </Button>
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => answerImageRef.current?.click()}
-                      className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 hover:text-primary-500 dark:hover:text-primary-400 transition-colors"
-                    >
-                      <ImageIcon className="h-4 w-4" />
-                      Attach image
-                    </button>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => {
+                        allowNextBlur()
+                        answerImageRef.current?.click()
+                      }}>
+                      <ImageIcon /> Attach an image
+                    </Button>
                   )}
+                  <span className="text-xs text-muted-foreground">Optional — e.g. a photo of working. JPG or PNG, up to 5 MB.</span>
                 </div>
               </div>
             )}
 
-            <div className="flex items-center justify-between mt-6 pb-8">
-              <Button
-                variant="secondary"
-                onClick={() => goToQuestion(currentIndex - 1)}
-                disabled={currentIndex === 0}
-              >
-                Previous
+            <div className="mt-6 flex items-center justify-between gap-2 pb-8">
+              <Button variant="outline" onClick={() => goToQuestion(currentIndex - 1)} disabled={currentIndex === 0}>
+                <ArrowLeftIcon /> Previous
               </Button>
-
-              <Button
-                onClick={() => {
-                  if (currentIndex < data.questions.length - 1) {
-                    goToQuestion(currentIndex + 1)
-                  }
-                }}
-                disabled={currentIndex === data.questions.length - 1}
-              >
-                Next
-              </Button>
+              {isLast ? (
+                <Button onClick={() => setShowSubmitConfirm(true)}>
+                  Review & submit <CheckCircleIcon data-icon="inline-end" />
+                </Button>
+              ) : (
+                <Button onClick={() => goToQuestion(currentIndex + 1)}>
+                  Next <ArrowRightIcon data-icon="inline-end" />
+                </Button>
+              )}
             </div>
           </div>
         </main>
       </div>
 
-      <Modal
+      <Dialog
         open={showSubmitConfirm}
-        onClose={() => !submitting && setShowSubmitConfirm(false)}
-        title="Submit Test?"
-        size="sm"
-        footer={
-          <>
-            <Button
-              variant="secondary"
-              onClick={() => setShowSubmitConfirm(false)}
-              className="flex-1"
-              disabled={submitting}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="danger"
-              onClick={handleSubmit}
-              className="flex-1"
-              loading={submitting}
-            >
-              Submit
-            </Button>
-          </>
-        }
+        onOpenChange={(open) => {
+          if (submitting) return
+          setShowSubmitConfirm(open)
+          if (!open) setSubmitError('')
+        }}
       >
-        <p className="text-slate-600 dark:text-slate-300 mb-2 text-sm">
-          You have answered {answeredCount} of {data.questions.length} questions.
-          {flaggedCount > 0 && ` ${flaggedCount} questions are flagged for review.`}
-        </p>
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          Once submitted, you cannot go back to change your answers.
-        </p>
-      </Modal>
-      <ImageModal
-        src={enlargedImage || ''}
-        open={enlargedImage !== null}
-        onClose={() => setEnlargedImage(null)}
-      />
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Submit your test?</DialogTitle>
+            <DialogDescription>
+              You've answered {answeredCount} of {data.questions.length} questions. Once submitted you can't change your answers.
+            </DialogDescription>
+          </DialogHeader>
+          {(unanswered.length > 0 || flagged.length > 0) && (
+            <div className="grid gap-2 text-sm">
+              {unanswered.length > 0 && (
+                <QuestionJumpList
+                  label="Not answered"
+                  indexes={unanswered}
+                  onPick={(i) => {
+                    setShowSubmitConfirm(false)
+                    goToQuestion(i)
+                  }}
+                />
+              )}
+              {flagged.length > 0 && (
+                <QuestionJumpList
+                  label="Flagged"
+                  indexes={flagged}
+                  onPick={(i) => {
+                    setShowSubmitConfirm(false)
+                    goToQuestion(i)
+                  }}
+                />
+              )}
+            </div>
+          )}
+          {submitError && <p className="rounded-md bg-destructive/10 p-2.5 text-sm text-destructive">{submitError}</p>}
+          <DialogFooter>
+            <Button variant="outline" disabled={submitting} onClick={() => setShowSubmitConfirm(false)}>
+              Keep working
+            </Button>
+            <Button disabled={submitting} onClick={handleSubmit}>
+              {submitting && <Spinner />} Submit test
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+
+function SaveIndicator({ status }: { status: 'saved' | 'saving' | 'unsaved' }) {
+  return (
+    <span className="hidden items-center gap-1 text-xs sm:flex" aria-live="polite">
+      {status === 'saving' && (
+        <>
+          <CircleNotchIcon className="size-3.5 animate-spin text-muted-foreground" />
+          <span className="text-muted-foreground">Saving…</span>
+        </>
+      )}
+      {status === 'saved' && (
+        <>
+          <CheckCircleIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+          <span className="text-muted-foreground">Saved</span>
+        </>
+      )}
+      {status === 'unsaved' && (
+        <>
+          <WarningCircleIcon className="size-3.5 text-amber-600 dark:text-amber-400" />
+          <span className="text-amber-700 dark:text-amber-400">Not saved yet</span>
+        </>
+      )}
+    </span>
+  )
+}
+
+function QuestionJumpList({ label, indexes, onPick }: { label: string; indexes: number[]; onPick: (index: number) => void }) {
+  return (
+    <div>
+      <div className="mb-1 text-xs font-medium text-muted-foreground">
+        {label} ({indexes.length})
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {indexes.map((i) => (
+          <Button key={i} size="xs" variant="outline" onClick={() => onPick(i)}>
+            {i + 1}
+          </Button>
+        ))}
+      </div>
     </div>
   )
 }

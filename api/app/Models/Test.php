@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\Auditable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Builder;
@@ -19,9 +20,13 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
     'candidate_id',
     'duration_minutes',
     'total_marks',
+    'pass_percent',
+    'require_fullscreen',
     'status',
     'started_at',
     'expires_at',
+    'reminded_at',
+    'invited_at',
     'ends_at',
     'submitted_at',
     'submission_method',
@@ -29,7 +34,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 #[Hidden([])]
 class Test extends Model
 {
-    use HasFactory;
+    use Auditable, HasFactory;
 
     public $timestamps = false;
 
@@ -40,6 +45,10 @@ class Test extends Model
             'duration_minutes' => 'integer',
             'started_at' => 'datetime',
             'expires_at' => 'datetime',
+            'reminded_at' => 'datetime',
+            'invited_at' => 'datetime',
+            'pass_percent' => 'float',
+            'require_fullscreen' => 'boolean',
             'ends_at' => 'datetime',
             'submitted_at' => 'datetime',
             'created_at' => 'datetime',
@@ -66,9 +75,30 @@ class Test extends Model
         return $this->belongsTo(Candidate::class);
     }
 
+    public function events(): HasMany
+    {
+        return $this->hasMany(TestEvent::class)->orderBy('occurred_at');
+    }
+
+    /** Tab switches + window switches: the headline "left the test" count. */
+    public function leftTestEvents(): HasMany
+    {
+        return $this->hasMany(TestEvent::class)->whereIn('type', [TestEvent::TAB_HIDDEN, TestEvent::WINDOW_BLUR]);
+    }
+
     public function result(): HasOne
     {
         return $this->hasOne(Result::class);
+    }
+
+    /** Pass / fail once graded, when a pass mark is set; null otherwise. */
+    public function passed(): ?bool
+    {
+        if ($this->pass_percent === null || ! $this->result || (float) $this->total_marks <= 0) {
+            return null;
+        }
+
+        return ((float) $this->result->total_obtained / (float) $this->total_marks * 100) >= $this->pass_percent;
     }
 
     public function scopeByStatus(Builder $query, string $status): Builder

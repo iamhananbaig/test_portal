@@ -1,5 +1,5 @@
 import { Component, type ReactNode } from 'react'
-import Button from './ui/Button'
+import { Button } from './ui/button'
 
 interface Props {
   children: ReactNode
@@ -23,14 +23,14 @@ export default class ErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-gray-50">
-          <div className="text-center max-w-md">
-            <h1 className="text-2xl font-bold text-gray-900 mb-2">Something went wrong</h1>
-            <p className="text-gray-600 mb-6">
-              An unexpected error occurred. Please try refreshing the page.
+        <div className="flex min-h-svh items-center justify-center bg-muted/30 p-4">
+          <div className="max-w-md text-center">
+            <h1 className="text-lg font-semibold">Something went wrong</h1>
+            <p className="mt-1 mb-4 text-sm text-muted-foreground">
+              An unexpected error occurred. Refreshing the page usually fixes it.
             </p>
             <Button onClick={() => window.location.reload()}>
-              Refresh Page
+              Refresh page
             </Button>
           </div>
         </div>
