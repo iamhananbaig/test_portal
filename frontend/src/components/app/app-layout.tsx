@@ -87,7 +87,7 @@ const navigation: NavGroup[] = [
     label: "People",
     items: [
       { to: "/admin/candidates", label: "People", icon: UsersIcon },
-      { to: "/admin/candidates/bulk-update", label: "Bulk update", icon: UserListIcon, perm: "manage" },
+      { to: "/admin/candidates/bulk-update", label: "Bulk add / update", icon: UserListIcon, perm: "manage" },
       { to: "/admin/settings/lists", label: "Departments & designations", icon: BuildingsIcon, perm: "manage" },
     ],
   },

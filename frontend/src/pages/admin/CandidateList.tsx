@@ -217,7 +217,7 @@ export default function CandidateList() {
       >
         <Can perm="manage">
         <Button size="sm" variant="outline" nativeButton={false} render={<Link to="/admin/candidates/bulk-update" />}>
-          <UserListIcon /> Bulk update
+          <UserListIcon /> Bulk add / update
         </Button>
         <Button size="sm" nativeButton={false} render={<Link to="/admin/candidates/new" />}>
           <PlusIcon /> Add person

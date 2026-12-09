@@ -54,6 +54,29 @@ class LookupController extends Controller
         return response()->json(['data' => $lookup], 201);
     }
 
+    /** Add many names at once (one per line in the UI). Names already in the list are skipped. */
+    public function bulkStore(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'type' => ['required', Rule::in(Lookup::TYPES)],
+            'names' => ['required', 'array', 'min:1', 'max:500'],
+            'names.*' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $existing = Lookup::where('type', $data['type'])->pluck('name')->map(fn ($n) => mb_strtolower($n))->flip();
+        $names = collect($data['names'])->map(fn ($n) => trim((string) $n))->filter()->unique(fn ($n) => mb_strtolower($n));
+
+        $created = DB::transaction(fn () => $names
+            ->reject(fn ($n) => $existing->has(mb_strtolower($n)))
+            ->map(fn ($n) => Lookup::create(['type' => $data['type'], 'name' => $n, 'is_active' => true]))
+            ->values());
+
+        return response()->json([
+            'created' => $created->pluck('name'),
+            'skipped' => $names->count() - $created->count(),
+        ], 201);
+    }
+
     public function update(Request $request, Lookup $lookup): JsonResponse
     {
         $data = $request->validate([

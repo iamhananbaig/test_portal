@@ -245,6 +245,115 @@ it('bulk-updates employee IDs and designations from the template, logging ID cha
         ->and($b->fresh()->employee_id)->toBeNull();
 });
 
+it('bulk-adds new people from rows without a Person #, matching list names case-insensitively', function () {
+    $existing = Candidate::factory()->create(['employee_id' => 'EMP-1', 'cnic' => '35202-1111111-1', 'designation' => null]);
+
+    $path = tempnam(sys_get_temp_dir(), 'bulk_people_test_');
+    $writer = new Writer;
+    $writer->openToFile($path);
+    $writer->addRow(new Row(array_map(fn ($v) => Cell::fromValue($v), ['Person #', 'Name', 'CNIC', 'Employee ID', 'Department', 'Designation', 'Email'])));
+    $writer->addRow(new Row(array_map(fn ($v) => Cell::fromValue($v), ['', 'Ali Khan', '35202-2222222-2', 'EMP-2', 'finance', 'Analyst', 'ali@example.com'])));
+    $writer->addRow(new Row(array_map(fn ($v) => Cell::fromValue($v), ['', 'Sara', '', '', '', '', ''])));
+    // No Person #, but the employee ID matches someone → updates them instead of adding.
+    $writer->addRow(new Row(array_map(fn ($v) => Cell::fromValue($v), ['', 'Whoever', '35202-1111111-1', 'EMP-1', '', 'Clerk', ''])));
+    $writer->addRow(new Row(array_map(fn ($v) => Cell::fromValue($v), ['', 'No CNIC', '', 'EMP-3', '', '', ''])));
+    $writer->addRow(new Row(array_map(fn ($v) => Cell::fromValue($v), ['', 'Bad Dept', '', '', 'Marketing', '', ''])));
+    $writer->addRow(new Row(array_map(fn ($v) => Cell::fromValue($v), ['', 'Dup', '35202-2222222-2', '', '', '', ''])));
+    $writer->close();
+
+    $preview = $this->withHeaders($this->headers)
+        ->post('/api/candidates/bulk-update/preview', ['file' => new UploadedFile($path, 'people.xlsx', null, null, true)])
+        ->assertOk()
+        ->json();
+
+    expect($preview)->toMatchArray(['new' => 2, 'changed' => 1, 'errors' => 3])
+        ->and($preview['rows'][0])->toMatchArray(['is_new' => true, 'name' => 'Ali Khan'])
+        ->and($preview['rows'][0]['values']['department'])->toBe('Finance')
+        ->and($preview['rows'][2]['person_id'])->toBe($existing->id)
+        ->and($preview['rows'][3]['errors'][0])->toContain('CNIC is required')
+        ->and($preview['rows'][4]['errors'][0])->toContain('not in the list')
+        ->and($preview['rows'][5]['errors'][0])->toContain('more than one row');
+
+    $this->withHeaders($this->headers)
+        ->postJson('/api/candidates/bulk-update/apply', ['rows' => $preview['rows']])
+        ->assertOk()
+        ->assertJson(['applied' => 1, 'created' => 2]);
+
+    $ali = Candidate::where('name', 'Ali Khan')->first();
+    expect($ali)->employee_id->toBe('EMP-2')->department->toBe('Finance')->employment_status->toBe('probation')->email->toBe('ali@example.com')
+        ->and($ali->employeeIdChanges()->first()->reason)->toBe('Bulk add')
+        ->and(Candidate::where('name', 'Sara')->first()->employment_status)->toBe('candidate')
+        ->and($existing->fresh()->designation)->toBe('Clerk')
+        ->and(Candidate::where('name', 'Bad Dept')->exists())->toBeFalse();
+
+    // Uploading the same file again: people with a CNIC/ID now match; a name-only row is flagged.
+    $again = $this->withHeaders($this->headers)
+        ->post('/api/candidates/bulk-update/preview', ['file' => new UploadedFile($path, 'people.xlsx', null, null, true)])
+        ->json();
+    expect($again['rows'][0])->toMatchArray(['is_new' => false, 'person_id' => $ali->id, 'changes' => []])
+        ->and($again['rows'][1]['is_new'])->toBeTrue()
+        ->and($again['rows'][1]['warnings'][0])->toContain('already exists');
+});
+
+it('adds missing departments and designations from the people file when asked', function () {
+    $path = tempnam(sys_get_temp_dir(), 'bulk_people_test_');
+    $writer = new Writer;
+    $writer->openToFile($path);
+    $writer->addRow(new Row(array_map(fn ($v) => Cell::fromValue($v), ['Name', 'Department', 'Designation'])));
+    $writer->addRow(new Row(array_map(fn ($v) => Cell::fromValue($v), ['Omar', 'Marketing', 'Manager'])));
+    $writer->addRow(new Row(array_map(fn ($v) => Cell::fromValue($v), ['Hina', 'marketing', 'Analyst'])));
+    $writer->close();
+
+    $preview = $this->withHeaders($this->headers)
+        ->post('/api/candidates/bulk-update/preview', ['file' => new UploadedFile($path, 'people.xlsx', null, null, true), 'add_missing_lists' => '1'])
+        ->assertOk()
+        ->json();
+
+    expect($preview)->toMatchArray(['new' => 2, 'errors' => 0])
+        ->and($preview['new_lookups'])->toBe(['department' => ['Marketing'], 'designation' => ['Manager']])
+        ->and($preview['rows'][1]['values']['department'])->toBe('Marketing');
+
+    $this->withHeaders($this->headers)
+        ->postJson('/api/candidates/bulk-update/apply', ['rows' => $preview['rows'], 'add_missing_lists' => true])
+        ->assertOk()
+        ->assertJson(['created' => 2]);
+
+    expect(Lookup::where('type', 'department')->where('name', 'Marketing')->count())->toBe(1)
+        ->and(Lookup::where('type', 'designation')->where('name', 'Manager')->exists())->toBeTrue()
+        ->and(Candidate::where('department', 'Marketing')->count())->toBe(2);
+});
+
+it('downloads a blank template for adding people', function () {
+    Candidate::factory()->create();
+
+    $response = $this->withHeaders($this->headers)->get('/api/candidates/bulk-update/template?blank=1')->assertOk();
+    $path = tempnam(sys_get_temp_dir(), 'tpl_').'.xlsx';
+    file_put_contents($path, $response->streamedContent());
+    $reader = new Reader;
+    $reader->open($path);
+    $rows = [];
+    foreach ($reader->getSheetIterator() as $sheet) {
+        foreach ($sheet->getRowIterator() as $row) {
+            $rows[] = array_map(fn ($c) => $c->getValue(), $row->cells);
+        }
+    }
+    $reader->close();
+    unlink($path);
+
+    expect($rows)->toHaveCount(1)->and($rows[0])->toContain('Name', 'Email', 'Phone');
+});
+
+it('bulk-adds departments and designations, skipping ones already listed', function () {
+    $this->withHeaders($this->headers)
+        ->postJson('/api/lookups/bulk', ['type' => 'department', 'names' => ['  HR ', 'finance', 'IT', 'hr', '']])
+        ->assertCreated()
+        ->assertJson(['created' => ['HR', 'IT'], 'skipped' => 1]);
+
+    expect(Lookup::where('type', 'department')->pluck('name')->sort()->values()->all())->toBe(['Finance', 'HR', 'IT', 'Sales']);
+
+    $this->withHeaders($this->headers)->postJson('/api/lookups/bulk', ['type' => 'grade', 'names' => ['A']])->assertUnprocessable();
+});
+
 // --- Bulk test generation ---------------------------------------------------------------------------
 
 it('generates one test per selected person from a profile', function () {
