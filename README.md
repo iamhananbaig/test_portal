@@ -40,6 +40,7 @@ npm run dev
 test_portal/
 ├── api/            # Laravel backend (API + Blade admin assets)
 ├── frontend/       # React SPA (admin UI + candidate portal)
+├── deploy/         # Docker + Cloudflare Tunnel deployment guide
 └── docs/           # Documentation
 ```
 
@@ -50,6 +51,7 @@ test_portal/
 
 ## Documentation
 
+- [Deployment](deploy/DEPLOY.md) — Docker stack, native MySQL over its socket (prod) or a MySQL container (dev), Cloudflare Tunnel
 - [Development Setup](docs/setup.md) — prerequisites, env config, dev servers, troubleshooting
 - [Architecture](docs/architecture.md) — database schema, services, routing, design decisions
 - [API Reference](docs/api.md) — all endpoints with request/response examples
