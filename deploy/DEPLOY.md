@@ -1,17 +1,18 @@
 # Deploying Test Portal with Docker + Cloudflare Tunnel
 
-Same layout as ifrs16: the VM's native MySQL is reached through its unix socket, and the app is exposed through a Cloudflare Tunnel. Nothing listens on a public port. The app is published on `127.0.0.1:5053` only, so it doesn't clash with the VM's other apps.
+Same layout as ifrs16, except the database: the VM's native MySQL is reached over TCP, and the app is exposed through a Cloudflare Tunnel. Nothing listens on a public port. The app is published on `127.0.0.1:5053` only, so it doesn't clash with the VM's other apps.
 
 ```
 browser ──https──> Cloudflare ──tunnel──> cloudflared ──> 127.0.0.1:5053 / web:80
                                                             web        (nginx: React app, /storage images, /api → app)
-                                                            app        (PHP-FPM 8.4, Laravel) ──unix socket──> MySQL
+                                                            app        (PHP-FPM 8.4, Laravel) ──TCP──> MySQL
                                                             queue      (sends invitation / reminder emails)
                                                             scheduler  (expires + auto-submits overdue tests, reminders)
 ```
 
 - **Database:**
-  - **Prod (native MySQL):** the socket directory is mounted into the containers. MySQL needs no `bind-address` or grant changes, because a user allowed from `localhost` works.
+  - **Prod (native MySQL):** the containers connect to `host.docker.internal:3306`, the VM's Docker bridge address (`172.17.0.1`). MySQL must listen there and allow the user from Docker's addresses. See [MySQL over TCP](#mysql-over-tcp-one-time).
+  - Why not the unix socket: a mounted socket directory goes stale whenever MySQL restarts (systemd recreates `/var/run/mysqld`), and the containers lose the database until they're restarted. TCP reconnects by itself.
   - **Dev (MySQL in a container):** add `docker-compose.mysql-container.yml`. The containers join the MySQL container's network and connect over TCP by its name. See [Dev machine](#dev-machine-mysql-in-a-container).
 - **Volume:** `test-portal_storage` holds uploaded question and answer images. Back it up with the database.
 - **Migrations:** they run when the `app` container starts, if `RUN_MIGRATIONS=true`.
@@ -31,18 +32,43 @@ Fill in `.env`:
   - `JWT_SECRET`: `openssl rand -base64 48`
   - Keep both keys stable. Changing `JWT_SECRET` signs everyone out.
 - **Database:**
-  - Find the socket with `mysql -u root -p -e "select @@socket"`:
-    - `/var/run/mysqld/mysqld.sock` (Debian/Ubuntu): set `MYSQL_SOCKET_DIR=/var/run/mysqld` and `DB_SOCKET=/var/run/mysqld/mysqld.sock`.
-    - `/var/lib/mysql/mysql.sock` (RHEL family): set `MYSQL_SOCKET_DIR=/var/lib/mysql` and `DB_SOCKET=/var/run/mysqld/mysql.sock`.
-    - `DB_SOCKET` is the path *inside* the container. The directory is always mounted at `/var/run/mysqld`.
-  - `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`: create a dedicated account if you don't have one:
+  - Keep `DB_HOST=host.docker.internal` and `DB_PORT=3306`.
+  - `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`: the account must be allowed from `'172.%'` (Docker's addresses). Create one if needed:
     ```sql
     CREATE DATABASE test_portal CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-    CREATE USER 'testportal'@'localhost' IDENTIFIED BY '…';
-    GRANT ALL ON test_portal.* TO 'testportal'@'localhost';
+    CREATE USER 'testportal'@'172.%' IDENTIFIED BY '…';
+    GRANT ALL ON test_portal.* TO 'testportal'@'172.%';
     ```
+  - MySQL must listen on the Docker bridge. Do [MySQL over TCP](#mysql-over-tcp-one-time) once per VM.
 - **Public URL:** set `APP_URL` to the public `https://` hostname. Candidate email links use it.
 - **Mail:** fill in the `MAIL_*` settings. With `MAIL_MAILER=log`, emails only go to the log.
+
+### MySQL over TCP (one-time)
+
+1. **Listen on the Docker bridge as well as localhost.** In `/etc/mysql/mysql.conf.d/mysqld.cnf` (Debian/Ubuntu) or `/etc/my.cnf.d/mysql-server.cnf` (RHEL family), under `[mysqld]`:
+   ```ini
+   bind-address = 127.0.0.1,172.17.0.1
+   ```
+   This needs MySQL 8.0.13 or later. Check the bridge address with `ip -4 addr show docker0`. Port 3306 still isn't reachable from outside the VM.
+2. **Start MySQL after Docker,** so `172.17.0.1` exists when MySQL binds to it at boot:
+   ```bash
+   sudo systemctl edit mysql        # "mysqld" on RHEL family; add the two lines below
+   ```
+   ```ini
+   [Unit]
+   After=docker.service
+   ```
+3. **Restart MySQL and check:**
+   ```bash
+   sudo systemctl restart mysql
+   sudo ss -ltnp | grep 3306                     # 127.0.0.1:3306 and 172.17.0.1:3306
+   ```
+4. **Allow the user from Docker** (an existing `'user'@'localhost'` account doesn't cover containers):
+   ```sql
+   CREATE USER 'testportal'@'172.%' IDENTIFIED BY '…';
+   GRANT ALL ON test_portal.* TO 'testportal'@'172.%';
+   ```
+5. **Firewall:** if `ufw`/`firewalld` is on, allow 3306 from Docker only, e.g. `sudo ufw allow from 172.16.0.0/12 to any port 3306 proto tcp`.
 
 ## 2. Back up, then start
 
@@ -94,11 +120,10 @@ Candidates open the test link without signing in, so **don't** put Zero Trust Ac
 
 ## Dev machine (MySQL in a container)
 
-On this machine, MySQL runs in the `mysql8` container, which publishes on `127.0.0.1:3306`. Containers can't reach that address, so they join its Docker network instead. In `.env`, comment out the two socket lines and set:
+On this machine, MySQL runs in the `mysql8` container, which publishes on `127.0.0.1:3306`. Containers can't reach that address, so they join its Docker network instead. In `.env`, set:
 
 ```ini
 COMPOSE_FILE=docker-compose.yml:docker-compose.mysql-container.yml
-DB_SOCKET=
 DB_HOST=mysql8
 MYSQL_DOCKER_NETWORK=mess-soft_internal
 ```
@@ -133,6 +158,13 @@ To switch over:
 3. **Images:** the `test-portal_storage` volume (uploaded images) has the same name and layout, so the new stack reuses it.
 4. **Admin password:** sign in and change the password of `admin@test.com`, or deactivate it once you've created your own admin.
 
+## Switching an existing install from the socket to TCP
+
+1. Do [MySQL over TCP](#mysql-over-tcp-one-time) on the VM.
+2. In `.env`: delete `MYSQL_SOCKET_DIR` and `DB_SOCKET`, and set `DB_HOST=host.docker.internal`.
+3. `git pull && docker compose up -d --wait` recreates the containers without the socket mount.
+4. Check: `docker compose exec app php artisan db:show` lists the database.
+
 ## Updating
 
 ```bash
@@ -165,12 +197,10 @@ docker run --rm -v test-portal_storage:/s -v /backups:/b alpine tar czf /b/test_
 ## Troubleshooting
 
 - **The app keeps "Waiting for database"** (`docker compose logs app`):
-  - Either `MYSQL_SOCKET_DIR`/`DB_SOCKET` is wrong, or the user lacks access from `localhost`.
-  - Test it on the VM: `mysql -u <DB_USERNAME> -p -S <socket> <DB_DATABASE>`.
-- **SELinux (RHEL family) blocks the socket mount:**
-  - Don't relabel MySQL's own directory with `:z`. Use TCP instead: set `DB_SOCKET=` (empty) and `DB_HOST=host.docker.internal`.
-  - Make MySQL listen on the Docker bridge: `bind-address = 127.0.0.1,172.17.0.1`.
-  - Create the user for `'172.%'`.
+  - MySQL isn't listening on the bridge: `sudo ss -ltnp | grep 3306` must show `172.17.0.1:3306`.
+  - The user isn't allowed from Docker: `Access denied for 'user'@'172.x.x.x'` means create it for `'172.%'`.
+  - A firewall drops it: test from a container with `docker compose exec app php -r 'new PDO("mysql:host=host.docker.internal;port=3306", getenv("DB_USERNAME"), getenv("DB_PASSWORD")); echo "ok\n";'`.
+- **MySQL won't start after a reboot** (`Can't start server: Bind on TCP/IP port`): it started before Docker created `172.17.0.1`. Add the `After=docker.service` drop-in from [MySQL over TCP](#mysql-over-tcp-one-time).
 - **You changed `.env`:** run `docker compose up -d`. The containers re-cache config on start.
 - **Emails don't arrive:**
   - Check that `MAIL_MAILER` isn't `log`.

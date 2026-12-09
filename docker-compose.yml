@@ -5,10 +5,12 @@
 #   scheduler    expires and auto-submits overdue tests, sends reminders
 #   cloudflared  optional Cloudflare Tunnel (profile "tunnel") → web
 #
-# Database, two ways (see deploy/DEPLOY.md):
-#   prod  MySQL installed natively on the VM, reached through its unix socket (MYSQL_SOCKET_DIR is mounted).
+# Database over TCP, two ways (see deploy/DEPLOY.md):
+#   prod  MySQL installed natively on the VM, reached at host.docker.internal (the host's Docker bridge).
 #   dev   MySQL running in another container: also load docker-compose.mysql-container.yml
 #         (set COMPOSE_FILE in .env so plain `docker compose` picks it up).
+# No unix socket: a bind-mounted socket directory goes stale whenever the host's MySQL restarts,
+# and the containers then lose the database until they are restarted.
 name: test-portal
 
 x-api: &api
@@ -26,10 +28,8 @@ x-api: &api
     LOG_CHANNEL: stderr
     LOG_LEVEL: ${LOG_LEVEL:-warning}
     DB_CONNECTION: mysql
-    # Socket (default): the host's mysqld socket dir is mounted at /var/run/mysqld.
-    # TCP instead: set DB_SOCKET= (empty) and DB_HOST (host.docker.internal, or the MySQL container's name).
-    DB_SOCKET: ${DB_SOCKET-/var/run/mysqld/mysqld.sock}
-    DB_HOST: ${DB_HOST:-localhost}
+    # host.docker.internal = the VM itself (native MySQL); or the MySQL container's name (dev).
+    DB_HOST: ${DB_HOST:-host.docker.internal}
     DB_PORT: ${DB_PORT:-3306}
     DB_DATABASE: ${DB_DATABASE:-test_portal}
     DB_USERNAME: ${DB_USERNAME:?set DB_USERNAME in .env}
@@ -49,7 +49,6 @@ x-api: &api
     RUN_MIGRATIONS: "false"
   volumes:
     - storage:/var/www/html/storage                                   # uploaded images, logs
-    - ${MYSQL_SOCKET_DIR:-/var/run/mysqld}:/var/run/mysqld             # host MySQL socket
   extra_hosts:
     - "host.docker.internal:host-gateway"
 

@@ -24,7 +24,7 @@ until php -r '
   $dsn = getenv("DB_SOCKET") ? "mysql:unix_socket=".getenv("DB_SOCKET") : "mysql:host=".getenv("DB_HOST").";port=".(getenv("DB_PORT") ?: 3306);
   try { new PDO($dsn.";dbname=".getenv("DB_DATABASE"), getenv("DB_USERNAME"), getenv("DB_PASSWORD")); }
   catch (Throwable $e) { fwrite(STDERR, $e->getMessage()."\n"); exit(1); }'; do
-  i=$((i+1)); [ $i -ge 30 ] && { echo "Database not reachable (socket: ${DB_SOCKET:-none}, host: $DB_HOST)" >&2; exit 1; }
+  i=$((i+1)); [ $i -ge 30 ] && { echo "Database not reachable at ${DB_HOST}:${DB_PORT:-3306}" >&2; exit 1; }
   echo "Waiting for database..."; sleep 2
 done
 
