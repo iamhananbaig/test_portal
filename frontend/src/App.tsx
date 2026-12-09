@@ -36,6 +36,7 @@ const CandidateLogin = lazy(() => import('@/pages/candidate/CandidateLogin'))
 const CandidateInstructions = lazy(() => import('@/pages/candidate/CandidateInstructions'))
 const CandidateTest = lazy(() => import('@/pages/candidate/CandidateTest'))
 const CandidateComplete = lazy(() => import('@/pages/candidate/CandidateComplete'))
+const EmployeeHome = lazy(() => import('@/pages/candidate/EmployeeHome'))
 const NotFound = lazy(() => import('@/pages/NotFound'))
 
 const queryClient = new QueryClient({
@@ -96,6 +97,7 @@ export default function App() {
                     <Route path="settings/lists" element={<Lists />} />
                   </Route>
                   <Route path="/candidate" element={<CandidateLogin />} />
+                  <Route path="/candidate/employee" element={<EmployeeHome />} />
                   <Route path="/candidate/:testId/instructions" element={<CandidateInstructions />} />
                   <Route path="/candidate/:testId/test" element={<CandidateTest />} />
                   <Route path="/candidate/:testId/complete" element={<CandidateComplete />} />
