@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Spinner } from '@/components/ui/spinner'
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { candidateHome } from '@/lib/employee-session'
 import { formatDateTime, formatMarks } from '@/lib/utils'
 import { candidateApi } from '@/services/api'
 
@@ -82,7 +83,7 @@ export default function CandidateInstructions() {
     return (
       <CandidateShell>
         <ErrorAlert error={query.error ?? new Error(data?.status === 'expired' ? 'This test has expired. Ask the hiring team for a new one.' : 'This test cannot be started.')} />
-        <Button variant="outline" nativeButton={false} render={<Link to="/candidate" />}>
+        <Button variant="outline" nativeButton={false} render={<Link to={candidateHome()} />}>
           <ArrowLeftIcon /> Back to sign-in
         </Button>
       </CandidateShell>
@@ -176,7 +177,7 @@ export default function CandidateInstructions() {
           </label>
 
           <div className="flex flex-wrap justify-between gap-2">
-            <Button variant="ghost" nativeButton={false} render={<Link to="/candidate" />}>
+            <Button variant="ghost" nativeButton={false} render={<Link to={candidateHome()} />}>
               <ArrowLeftIcon /> Back
             </Button>
             <Button size="lg" disabled={!agreed || notOpen || start.isPending} onClick={() => start.mutate()}>

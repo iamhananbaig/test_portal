@@ -4,6 +4,7 @@ use App\Models\Candidate;
 use App\Models\Category;
 use App\Models\Question;
 use App\Models\QuestionOption;
+use App\Models\Result;
 use App\Models\Test;
 use App\Models\TestProfile;
 use App\Models\User;
@@ -82,14 +83,49 @@ it('lists an employee\'s open and upcoming tests by employee ID', function () {
         ->and($tests[$upcoming->test_id]['is_open'])->toBeFalse();
 });
 
-it('needs a matching CNIC, and answers the same for unknown IDs, wrong CNICs and no tests', function () {
-    $unknown = $this->postJson('/api/candidate/employee-tests', ['employee_id' => 'NOPE-1', 'cnic' => '35202-1234567-1'])->assertNotFound()->json('message');
-    $none = $this->postJson('/api/candidate/employee-tests', ['employee_id' => 'EMP-501', 'cnic' => '35202-1234567-1'])->assertNotFound()->json('message');
-
+it('needs a matching CNIC, and answers the same for unknown IDs and wrong CNICs', function () {
     ($this->issue)();
+
+    $unknown = $this->postJson('/api/candidate/employee-tests', ['employee_id' => 'NOPE-1', 'cnic' => '35202-1234567-1'])->assertNotFound()->json('message');
     $wrongCnic = $this->postJson('/api/candidate/employee-tests', ['employee_id' => 'EMP-501', 'cnic' => '35202-7654321-1'])->assertNotFound()->json('message');
 
-    expect($unknown)->toBe($none)->toBe($wrongCnic);
+    expect($unknown)->toBe($wrongCnic);
+});
+
+it('signs in an employee with nothing issued yet', function () {
+    $this->postJson('/api/candidate/employee-tests', ['employee_id' => 'EMP-501', 'cnic' => '35202-1234567-1'])
+        ->assertOk()
+        ->assertJsonPath('name', 'Ayesha Khan')
+        ->assertJsonCount(0, 'tests')
+        ->assertJsonCount(0, 'history');
+});
+
+it('shows the employee their history, with marks only once final', function () {
+    $graded = ($this->issue)();
+    $graded->update(['status' => 'completed', 'started_at' => now()->subDays(3), 'submitted_at' => now()->subDays(3), 'pass_percent' => 50]);
+    Result::create(['test_id' => $graded->id, 'mcq_marks' => 1, 'descriptive_marks' => 0, 'total_obtained' => 1, 'is_finalized' => true]);
+
+    $marking = ($this->issue)();
+    $marking->update(['status' => 'pending_review', 'started_at' => now()->subDay(), 'submitted_at' => now()->subDay()]);
+    Result::create(['test_id' => $marking->id, 'mcq_marks' => 1, 'descriptive_marks' => 0, 'total_obtained' => 1, 'is_finalized' => false]);
+
+    $missed = ($this->issue)();
+    $missed->update(['status' => 'expired', 'expires_at' => now()->subDays(2)]);
+
+    $open = ($this->issue)();
+
+    $response = $this->postJson('/api/candidate/employee-tests', ['employee_id' => 'EMP-501', 'cnic' => '35202-1234567-1'])
+        ->assertOk()
+        ->assertJsonCount(1, 'tests')
+        ->assertJsonPath('tests.0.test_id', $open->test_id)
+        ->assertJsonCount(3, 'history');
+
+    $history = collect($response->json('history'))->keyBy('test_id');
+    expect($history[$graded->test_id])->toMatchArray(['outcome' => 'graded', 'obtained' => 1, 'percent' => 100, 'passed' => true, 'title' => 'Annual Appraisal'])
+        ->and($history[$marking->test_id])->toMatchArray(['outcome' => 'marking', 'obtained' => null, 'percent' => null, 'passed' => null])
+        ->and($history[$missed->test_id])->toMatchArray(['outcome' => 'missed', 'obtained' => null])
+        // Newest first: in review (1 day ago), missed (2 days ago), graded (3 days ago).
+        ->and($response->json('history.*.test_id'))->toBe([$marking->test_id, $missed->test_id, $graded->test_id]);
 });
 
 it('does not list tests for employees who have left', function () {

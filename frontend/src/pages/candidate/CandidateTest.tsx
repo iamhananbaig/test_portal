@@ -24,6 +24,7 @@ import { Kbd } from '@/components/ui/kbd'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
+import { candidateHome } from '@/lib/employee-session'
 import { getErrorMessage } from '@/lib/errors'
 import { cn, formatMarks } from '@/lib/utils'
 import { candidateApi } from '@/services/api'
@@ -549,8 +550,8 @@ export default function CandidateTest() {
         <div className="max-w-sm text-center">
           <WarningCircleIcon className="mx-auto mb-3 size-8 text-destructive" />
           <p className="text-sm">{error}</p>
-          <Button variant="outline" className="mt-4" nativeButton={false} render={<Link to="/candidate" />}>
-            Back to sign-in
+          <Button variant="outline" className="mt-4" nativeButton={false} render={<Link to={candidateHome()} />}>
+            Back
           </Button>
         </div>
       </div>

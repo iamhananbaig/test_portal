@@ -60,10 +60,9 @@ class CandidateController extends Controller
     }
 
     /**
-     * Employees sign in with their employee ID and CNIC instead of a Test ID: list the tests issued
-     * to them that can be taken now or later (in progress, open, or not open yet). The same reply is
-     * given for an unknown ID, a CNIC that doesn't match, and an ID with nothing to take, so neither
-     * can be probed.
+     * Employees sign in with their employee ID and CNIC instead of a Test ID and see their own tests:
+     * the ones they can take now or later, and their history with results once marking is final.
+     * An unknown ID and a CNIC that doesn't match get the same reply, so neither can be probed.
      */
     public function employeeTests(Request $request): JsonResponse
     {
@@ -77,22 +76,26 @@ class CandidateController extends Controller
             ->where('employment_status', '!=', Candidate::STATUS_LEFT)
             ->first();
 
-        $tests = $person
-            ? $person->tests()
-                ->withCount('test_questions')
-                ->where(fn ($q) => $q->where('status', 'in_progress')
-                    ->orWhere(fn ($q) => $q->where('status', 'ready')->where('expires_at', '>', now())))
-                ->orderByRaw('coalesce(available_from, created_at)')
-                ->get()
-            : collect();
-
-        if ($tests->isEmpty()) {
-            return response()->json(['message' => 'No tests found for this employee ID and CNIC. Check both, or ask HR whether a test has been issued to you.'], 404);
+        if (! $person) {
+            return response()->json(['message' => 'No employee found with this employee ID and CNIC. Check both, or ask HR.'], 404);
         }
+
+        $tests = $person->tests()->with('result')->withCount('test_questions')->get();
+
+        $current = $tests
+            ->filter(fn (Test $t) => $t->status === 'in_progress' || ($t->status === 'ready' && $t->expires_at?->isFuture()))
+            ->sortBy(fn (Test $t) => ($t->available_from ?? $t->created_at)->getTimestamp());
+
+        $history = $tests
+            ->filter(fn (Test $t) => in_array($t->status, ['submitted', 'auto_submitted', 'pending_review', 'completed', 'expired'], true)
+                || ($t->status === 'ready' && ! $t->expires_at?->isFuture()))
+            ->sortByDesc(fn (Test $t) => ($t->submitted_at ?? $t->expires_at ?? $t->created_at)->getTimestamp())
+            ->take(100);
 
         return response()->json([
             'name' => $person->name,
-            'tests' => $tests->map(fn (Test $test) => [
+            'employee_id' => $person->employee_id,
+            'tests' => $current->map(fn (Test $test) => [
                 'test_id' => $test->test_id,
                 'title' => $test->title,
                 'status' => $test->status,
@@ -102,7 +105,34 @@ class CandidateController extends Controller
                 'start_by' => $test->status === 'ready' ? $test->expires_at?->toISOString() : null,
                 'is_open' => ! $test->notOpenYet(),
             ])->values(),
+            'history' => $history->map(fn (Test $test) => $this->historyRow($test))->values(),
         ]);
+    }
+
+    /**
+     * One past test for the employee's history. Marks are shown only once the result is final;
+     * a test that expired unstarted counts as missed.
+     *
+     * @return array<string, mixed>
+     */
+    private function historyRow(Test $test): array
+    {
+        $missed = $test->status === 'expired' || $test->status === 'ready';
+        $final = $test->status === 'completed' && $test->result?->is_finalized;
+        $total = (float) $test->total_marks;
+        $obtained = $final ? (float) $test->result->total_obtained : null;
+
+        return [
+            'test_id' => $test->test_id,
+            'title' => $test->title,
+            'outcome' => $missed ? 'missed' : ($final ? 'graded' : 'marking'),
+            'date' => ($missed ? $test->expires_at : ($test->submitted_at ?? $test->started_at))?->toISOString(),
+            'question_count' => $test->test_questions_count,
+            'total_marks' => $total,
+            'obtained' => $obtained,
+            'percent' => $final && $total > 0 ? round($obtained / $total * 100, 1) : null,
+            'passed' => $final ? $test->passed() : null,
+        ];
     }
 
     public function instructions(Test $test): JsonResponse
