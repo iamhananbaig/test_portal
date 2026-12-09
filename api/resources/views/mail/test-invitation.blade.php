@@ -10,9 +10,9 @@ You have been invited to take an online test.
 @endif
 **Time allowed:** {{ $test->duration_minutes }} minutes<br>
 @if ($test->available_from)
-**Opens:** {{ $test->available_from->format('d-M-Y, g:i A') }}<br>
+**Opens:** {{ $test->available_from->format('d-M-Y, g:i A T') }}<br>
 @endif
-**Start by:** {{ $test->expires_at?->format('d-M-Y, g:i A') }}
+**Start by:** {{ $test->expires_at?->format('d-M-Y, g:i A T') }}
 </x-mail::panel>
 
 <x-mail::button :url="$link">

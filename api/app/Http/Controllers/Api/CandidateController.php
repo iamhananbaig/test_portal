@@ -10,6 +10,7 @@ use App\Models\TestEvent;
 use App\Models\TestQuestion;
 use App\Services\ImageService;
 use App\Services\TestSubmissionService;
+use App\Support\Dates;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -397,7 +398,7 @@ class CandidateController extends Controller
             'question_number' => $e['question_number'] ?? null,
             'duration_seconds' => $e['duration_seconds'] ?? null,
             // Never trust the client clock beyond the test window.
-            'occurred_at' => $this->withinWindow(Carbon::parse($e['occurred_at']), $start ?? $now, $now),
+            'occurred_at' => $this->withinWindow(Dates::fromClient($e['occurred_at']), $start ?? $now, $now),
             'created_at' => $now,
         ]);
 

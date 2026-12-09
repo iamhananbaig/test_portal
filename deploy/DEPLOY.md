@@ -41,6 +41,7 @@ Fill in `.env`:
     ```
   - MySQL must listen on the Docker bridge. Do [MySQL over TCP](#mysql-over-tcp-one-time) once per VM.
 - **Public URL:** set `APP_URL` to the public `https://` hostname. Candidate email links use it.
+- **Timezone:** `APP_TIMEZONE=Asia/Karachi` (a tz database name, not an offset). Emails show times in it, and MySQL connections use the same offset. The web pages show each user's own local time either way. Changing it later shifts the meaning of times already stored, so set it before real use.
 - **Mail:** fill in the `MAIL_*` settings. With `MAIL_MAILER=log`, emails only go to the log.
 
 ### MySQL over TCP (one-time)
@@ -193,6 +194,16 @@ docker run --rm -v test-portal_storage:/s -v /backups:/b alpine tar czf /b/test_
 | Laravel command | `docker compose exec app php artisan <command>` |
 | Restart | `docker compose restart` |
 | Stop | `docker compose down` (never `-v`: it deletes the images volume) |
+| Start fresh | `docker compose exec app php artisan app:purge-data` (back up first; see below) |
+
+## Deleting old test data
+
+`app:purge-data` deletes every test and what hangs off it: issued questions, answers and answer images, results, tab-switch logs, queued emails, and department / designation entries no one uses. It keeps the question bank, users, people (with employee-ID history and CVs), test profiles, and the audit log, and adds an audit entry for the purge. It shows the counts and asks you to type `DELETE` first.
+
+```bash
+mysqldump --single-transaction -u root -p test_portal | gzip > ~/test_portal_before_purge_$(date +%F).sql.gz
+docker compose exec app php artisan app:purge-data
+```
 
 ## Troubleshooting
 

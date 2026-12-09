@@ -1,7 +1,7 @@
 <x-mail::message>
 # Hello {{ $test->candidate_name }},
 
-A reminder that your test hasn't been started yet. It must be started by **{{ $test->expires_at?->format('d-M-Y, g:i A') }}**.
+A reminder that your test hasn't been started yet. It must be started by **{{ $test->expires_at?->format('d-M-Y, g:i A T') }}**.
 
 <x-mail::panel>
 **Test ID:** {{ $test->test_id }}<br>

@@ -8,7 +8,7 @@ use App\Models\Question;
 use App\Models\Test;
 use App\Models\TestProfile;
 use App\Models\TestQuestion;
-use Illuminate\Support\Carbon;
+use App\Support\Dates;
 use Illuminate\Support\Facades\DB;
 
 class TestGenerationService
@@ -67,9 +67,9 @@ class TestGenerationService
 
         // Start window: opens at available_from (or straight away) and closes at "start by" — an
         // explicit time, else 24 hours after it opens.
-        $availableFrom = isset($settings['available_from']) ? Carbon::parse($settings['available_from']) : null;
+        $availableFrom = isset($settings['available_from']) ? Dates::fromClient($settings['available_from']) : null;
         $startBy = isset($settings['start_by'])
-            ? Carbon::parse($settings['start_by'])
+            ? Dates::fromClient($settings['start_by'])
             : ($availableFrom ?? now())->copy()->addHours(24);
 
         if ($availableFrom && $startBy->lessThanOrEqualTo($availableFrom)) {
@@ -126,7 +126,7 @@ class TestGenerationService
             [
                 'title' => $profile->name,
                 'available_from' => $availableFrom,
-                'start_by' => $startBy ?? Carbon::parse($availableFrom ?? now())->addHours($profile->start_window_hours ?: 24),
+                'start_by' => $startBy ?? Dates::fromClient($availableFrom ?? now())->addHours($profile->start_window_hours ?: 24),
                 'pass_percent' => $profile->pass_percent,
                 'shuffle_options' => $profile->shuffle_options,
                 'require_fullscreen' => $profile->require_fullscreen,

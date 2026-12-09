@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\AuditLogController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BulkCandidateController;
 use App\Http\Controllers\Api\BulkQuestionController;
+use App\Http\Controllers\Api\BulkTestController;
 use App\Http\Controllers\Api\CandidateController;
 use App\Http\Controllers\Api\CandidateManagementController;
 use App\Http\Controllers\Api\CategoryController;
@@ -69,6 +70,7 @@ Route::middleware(['auth:api', 'role', 'throttle:admin'])->group(function () {
 
         Route::post('/tests/generate', [TestController::class, 'generate']);
         Route::post('/tests/generate-bulk', [TestController::class, 'generateBulk']);
+        Route::post('/tests/bulk/resolve', [BulkTestController::class, 'resolve']);
         Route::post('/tests/{test}/start', [TestController::class, 'start']);
         Route::post('/tests/{test}/extend', [TestController::class, 'extend']);
         Route::post('/tests/{test}/send-email', [TestController::class, 'sendEmail']);

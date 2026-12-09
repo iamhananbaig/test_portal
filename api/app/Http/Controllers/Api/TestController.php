@@ -10,6 +10,7 @@ use App\Models\Test;
 use App\Models\TestProfile;
 use App\Services\TestGenerationService;
 use App\Support\Audit;
+use App\Support\Dates;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\ResourceCollection;
@@ -100,7 +101,7 @@ class TestController extends Controller
     {
         $validated = $request->validate([
             'test_profile_id' => ['required', 'exists:test_profiles,id'],
-            'candidate_ids' => ['required', 'array', 'min:1', 'max:200'],
+            'candidate_ids' => ['required', 'array', 'min:1', 'max:500'],
             'candidate_ids.*' => ['integer', 'distinct', 'exists:candidates,id'],
             'available_from' => ['nullable', 'date'],
             'start_by' => ['nullable', 'date', 'after:now'],
@@ -148,11 +149,11 @@ class TestController extends Controller
             return response()->json(['message' => 'Only tests that have not been started can be extended.'], 422);
         }
 
-        if ($test->available_from && Carbon::parse($validated['start_by'])->lessThanOrEqualTo($test->available_from)) {
-            throw ValidationException::withMessages(['start_by' => 'Must be after the test opens ('.$test->available_from->format('d-M-Y, g:i A').').']);
+        if ($test->available_from && Dates::fromClient($validated['start_by'])->lessThanOrEqualTo($test->available_from)) {
+            throw ValidationException::withMessages(['start_by' => 'Must be after the test opens ('.$test->available_from->format('d-M-Y, g:i A T').').']);
         }
 
-        $test->update(['status' => 'ready', 'expires_at' => Carbon::parse($validated['start_by']), 'reminded_at' => null]);
+        $test->update(['status' => 'ready', 'expires_at' => Dates::fromClient($validated['start_by']), 'reminded_at' => null]);
 
         return response()->json(['message' => 'Start window extended.', 'data' => new TestResource($test->fresh())]);
     }
@@ -185,8 +186,8 @@ class TestController extends Controller
      */
     private function window(array $validated): array
     {
-        $availableFrom = isset($validated['available_from']) ? Carbon::parse($validated['available_from']) : null;
-        $startBy = isset($validated['start_by']) ? Carbon::parse($validated['start_by']) : null;
+        $availableFrom = isset($validated['available_from']) ? Dates::fromClient($validated['available_from']) : null;
+        $startBy = isset($validated['start_by']) ? Dates::fromClient($validated['start_by']) : null;
 
         if ($availableFrom && $startBy && $startBy->lessThanOrEqualTo($availableFrom)) {
             throw ValidationException::withMessages(['start_by' => 'Must be after the time the test opens.']);
