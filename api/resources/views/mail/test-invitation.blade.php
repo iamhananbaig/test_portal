@@ -5,7 +5,13 @@ You have been invited to take an online test.
 
 <x-mail::panel>
 **Test ID:** {{ $test->test_id }}<br>
+@if ($test->title)
+**Test:** {{ $test->title }}<br>
+@endif
 **Time allowed:** {{ $test->duration_minutes }} minutes<br>
+@if ($test->available_from)
+**Opens:** {{ $test->available_from->format('d-M-Y, g:i A') }}<br>
+@endif
 **Start by:** {{ $test->expires_at?->format('d-M-Y, g:i A') }}
 </x-mail::panel>
 

@@ -15,6 +15,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 #[Fillable([
     'test_id',
+    'title',
     'candidate_name',
     'candidate_cnic',
     'candidate_id',
@@ -24,6 +25,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
     'require_fullscreen',
     'status',
     'started_at',
+    'available_from',
     'expires_at',
     'reminded_at',
     'invited_at',
@@ -44,6 +46,7 @@ class Test extends Model
             'total_marks' => 'decimal:2',
             'duration_minutes' => 'integer',
             'started_at' => 'datetime',
+            'available_from' => 'datetime',
             'expires_at' => 'datetime',
             'reminded_at' => 'datetime',
             'invited_at' => 'datetime',
@@ -99,6 +102,12 @@ class Test extends Model
         }
 
         return ((float) $this->result->total_obtained / (float) $this->total_marks * 100) >= $this->pass_percent;
+    }
+
+    /** A ready test whose start window hasn't opened yet. */
+    public function notOpenYet(): bool
+    {
+        return $this->status === 'ready' && $this->available_from !== null && now()->lessThan($this->available_from);
     }
 
     public function scopeByStatus(Builder $query, string $status): Builder

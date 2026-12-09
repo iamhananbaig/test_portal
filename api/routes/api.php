@@ -111,6 +111,7 @@ Route::middleware(['auth:api', 'role', 'throttle:admin'])->group(function () {
 
 Route::prefix('candidate')->middleware('throttle:candidate')->group(function () {
     Route::post('/validate', [CandidateController::class, 'validateTest']);
+    Route::post('/employee-tests', [CandidateController::class, 'employeeTests']);
     Route::get('/{test:test_id}/instructions', [CandidateController::class, 'instructions']);
     Route::post('/{test:test_id}/start', [CandidateController::class, 'start']);
     Route::get('/{test:test_id}/questions', [CandidateController::class, 'questions']);

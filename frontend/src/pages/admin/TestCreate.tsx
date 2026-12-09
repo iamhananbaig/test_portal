@@ -31,6 +31,8 @@ interface GeneratedTest {
   candidate_name: string
   duration_minutes: number
   total_marks: number
+  title: string | null
+  available_from: string | null
   expires_at: string
 }
 
@@ -53,6 +55,7 @@ export default function TestCreate() {
   const [candidateName, setCandidateName] = useState('')
   const [candidateCnic, setCandidateCnic] = useState('')
   const [duration, setDuration] = useState('30')
+  const [opensAt, setOpensAt] = useState('')
   const [startBy, setStartBy] = useState('')
   // "Now" for default deadlines, fixed when the page opens so renders stay stable.
   const [openedAt] = useState(() => Date.now())
@@ -95,7 +98,12 @@ export default function TestCreate() {
         candidate_cnic: cnicValue.trim() || null,
         candidate_id: chosen?.id,
       }
-      const common = { ...candidate, force, start_by: startBy ? new Date(startBy).toISOString() : undefined }
+      const common = {
+        ...candidate,
+        force,
+        available_from: opensAt ? new Date(opensAt).toISOString() : undefined,
+        start_by: startBy ? new Date(startBy).toISOString() : undefined,
+      }
       const payload = profile
         ? { ...common, test_profile_id: profile.id }
         : {
@@ -130,7 +138,9 @@ export default function TestCreate() {
   const conflict =
     axios.isAxiosError(generate.error) && generate.error.response?.status === 409 ? (generate.error.response.data as ActiveTestConflict) : null
   const windowHours = profile?.start_window_hours ?? 24
-  const defaultStartBy = new Date(openedAt + windowHours * 3600_000)
+  const windowStart = opensAt ? new Date(opensAt).getTime() : openedAt
+  const defaultStartBy = new Date(windowStart + windowHours * 3600_000)
+  const badWindow = Boolean(opensAt && startBy && new Date(startBy) <= new Date(opensAt))
   // CNIC is optional: hiring tests often happen before it's collected.
   const missingCandidate = !nameValue.trim()
   const badCnic = cnicValue !== '' && !/^\d{5}-\d{7}-\d$/.test(cnicValue)
@@ -256,17 +266,32 @@ export default function TestCreate() {
         <Card>
           <CardHeader>
             <CardTitle>Rules</CardTitle>
-            <CardDescription>{profile ? `From the “${profile.name}” profile, except the start-by time.` : 'For this test only.'}</CardDescription>
+            <CardDescription>{profile ? `From the “${profile.name}” profile, except the start window.` : 'For this test only.'}</CardDescription>
           </CardHeader>
           <CardContent>
             <FieldGroup>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field>
+                  <FieldLabel htmlFor="opens-at">Opens at</FieldLabel>
+                  <Input id="opens-at" type="datetime-local" value={opensAt} onChange={(e) => setOpensAt(e.target.value)} />
+                  <FieldDescription>{opensAt ? "Can't be started before this." : 'Blank: can be started straight away.'}</FieldDescription>
+                </Field>
+                <Field data-invalid={badWindow || Boolean(errors.start_by) || undefined}>
                   <FieldLabel htmlFor="start-by">Must be started by</FieldLabel>
-                  <Input id="start-by" type="datetime-local" min={toLocalInput(new Date(openedAt))} value={startBy} onChange={(e) => setStartBy(e.target.value)} />
+                  <Input
+                    id="start-by"
+                    type="datetime-local"
+                    min={toLocalInput(new Date(Math.max(openedAt, windowStart)))}
+                    value={startBy}
+                    aria-invalid={badWindow || undefined}
+                    onChange={(e) => setStartBy(e.target.value)}
+                  />
                   <FieldDescription>
-                    {startBy ? 'Custom deadline.' : `Default ${formatDateTime(defaultStartBy.toISOString())} (${windowHours} hours).`} Can be extended later.
+                    {badWindow
+                      ? 'Must be after the opening time.'
+                      : `${startBy ? 'Custom deadline.' : `Default ${formatDateTime(defaultStartBy.toISOString())} (${windowHours} hours after it opens).`} Can be extended later.`}
                   </FieldDescription>
+                  {errors.start_by && <FieldError>{errors.start_by[0]}</FieldError>}
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="pass-mark">Pass mark %</FieldLabel>
@@ -298,7 +323,7 @@ export default function TestCreate() {
           <Button type="button" variant="outline" onClick={() => navigate('/admin/tests')}>
             Cancel
           </Button>
-          <Button type="submit" disabled={generate.isPending || (Boolean(profile) && problems.length > 0)}>
+          <Button type="submit" disabled={generate.isPending || badWindow || (Boolean(profile) && problems.length > 0)}>
             {generate.isPending && <Spinner />} Generate test
           </Button>
         </div>
@@ -324,12 +349,20 @@ export default function TestCreate() {
                   test_id: created.test_id,
                   candidate_name: created.candidate_name,
                   duration_minutes: created.duration_minutes,
+                  title: created.title,
+                  available_from: created.available_from,
                   expires_at: created.expires_at,
                   candidate_email: chosen?.email ?? null,
                   candidate_phone: chosen?.phone ?? null,
                 }}
               />
               <dl className="grid grid-cols-2 gap-2 text-sm">
+                {created.available_from && (
+                  <div className="col-span-2">
+                    <dt className="text-xs text-muted-foreground">Opens at</dt>
+                    <dd className="font-medium">{formatDateTime(created.available_from)}</dd>
+                  </div>
+                )}
                 <div>
                   <dt className="text-xs text-muted-foreground">Must be started by</dt>
                   <dd className="font-medium">{formatDateTime(created.expires_at)}</dd>

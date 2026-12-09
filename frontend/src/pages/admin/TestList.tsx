@@ -23,6 +23,7 @@ import api from '@/services/api'
 interface Test {
   id: number
   test_id: string
+  title: string | null
   candidate_name: string
   candidate_cnic: string
   duration_minutes: number
@@ -55,7 +56,7 @@ const columns = helper.columns([
     cell: (info) => (
       <div className="min-w-0">
         <div className="truncate font-medium">{info.getValue()}</div>
-        <div className="text-xs text-muted-foreground">{info.row.original.candidate_cnic}</div>
+        <div className="truncate text-xs text-muted-foreground">{[info.row.original.title, info.row.original.candidate_cnic].filter(Boolean).join(' · ')}</div>
       </div>
     ),
   }),

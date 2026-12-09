@@ -65,14 +65,23 @@ class TestGenerationService
             }
         }
 
-        // Start window: an explicit "start by" time, else 24 hours from now.
-        $startBy = isset($settings['start_by']) ? Carbon::parse($settings['start_by']) : now()->addHours(24);
+        // Start window: opens at available_from (or straight away) and closes at "start by" — an
+        // explicit time, else 24 hours after it opens.
+        $availableFrom = isset($settings['available_from']) ? Carbon::parse($settings['available_from']) : null;
+        $startBy = isset($settings['start_by'])
+            ? Carbon::parse($settings['start_by'])
+            : ($availableFrom ?? now())->copy()->addHours(24);
 
-        return DB::transaction(function () use ($candidateName, $candidateCnic, $candidateId, $durationMinutes, $totalMarks, $testQuestions, $startBy, $settings) {
+        if ($availableFrom && $startBy->lessThanOrEqualTo($availableFrom)) {
+            throw new \InvalidArgumentException('The start-by time must be after the time the test opens.');
+        }
+
+        return DB::transaction(function () use ($candidateName, $candidateCnic, $candidateId, $durationMinutes, $totalMarks, $testQuestions, $startBy, $availableFrom, $settings) {
             $testId = $this->generateUniqueId();
 
             $test = Test::create([
                 'test_id' => $testId,
+                'title' => $settings['title'] ?? null,
                 'candidate_name' => $candidateName,
                 'candidate_cnic' => $candidateCnic,
                 'candidate_id' => $candidateId,
@@ -82,6 +91,7 @@ class TestGenerationService
                 'require_fullscreen' => (bool) ($settings['require_fullscreen'] ?? false),
                 'status' => 'ready',
                 'created_at' => now(),
+                'available_from' => $availableFrom,
                 'expires_at' => $startBy,
             ]);
 
@@ -99,6 +109,7 @@ class TestGenerationService
         ?string $candidateCnic,
         ?int $candidateId = null,
         ?\DateTimeInterface $startBy = null,
+        ?\DateTimeInterface $availableFrom = null,
     ): Test {
         $categoryConfig = $profile->categories->map(fn ($cat) => [
             'category_id' => $cat->category_id,
@@ -113,7 +124,9 @@ class TestGenerationService
             $profile->id,
             $candidateId,
             [
-                'start_by' => $startBy ?? now()->addHours($profile->start_window_hours ?: 24),
+                'title' => $profile->name,
+                'available_from' => $availableFrom,
+                'start_by' => $startBy ?? Carbon::parse($availableFrom ?? now())->addHours($profile->start_window_hours ?: 24),
                 'pass_percent' => $profile->pass_percent,
                 'shuffle_options' => $profile->shuffle_options,
                 'require_fullscreen' => $profile->require_fullscreen,

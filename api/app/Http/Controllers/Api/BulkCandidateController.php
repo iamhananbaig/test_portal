@@ -221,8 +221,13 @@ class BulkCandidateController extends Controller
             ]);
             $errors = $validator->errors()->all();
 
+            $finalOf = fn (string $key) => array_key_exists($key, $row['values']) ? $row['values'][$key] : $person->{$key};
+            if (filled($finalOf('employee_id')) && blank($finalOf('cnic'))) {
+                $errors[] = 'CNIC is required for anyone with an employee ID.';
+            }
+
             foreach (['employee_id', 'cnic'] as $key) {
-                $final = array_key_exists($key, $row['values']) ? $row['values'][$key] : $person->{$key};
+                $final = $finalOf($key);
                 if ($final !== null && $final !== '') {
                     if (isset($claimed[$key][$final]) && $claimed[$key][$final] !== $person->id) {
                         $errors[] = ($key === 'cnic' ? 'CNIC' : 'Employee ID')." {$final} appears on more than one row.";
