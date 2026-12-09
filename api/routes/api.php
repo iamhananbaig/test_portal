@@ -76,6 +76,7 @@ Route::middleware(['auth:api', 'role', 'throttle:admin'])->group(function () {
         Route::post('/tests/{test}/send-email', [TestController::class, 'sendEmail']);
 
         Route::post('/lookups', [LookupController::class, 'store']);
+        Route::post('/lookups/bulk', [LookupController::class, 'bulkStore']);
         Route::put('/lookups/{lookup}', [LookupController::class, 'update']);
 
         Route::get('candidates/bulk-update/template', [BulkCandidateController::class, 'template']);

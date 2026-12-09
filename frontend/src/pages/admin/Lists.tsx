@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTable } from '@tanstack/react-table'
-import { PencilSimpleIcon, PlusIcon } from '@phosphor-icons/react'
+import { ListPlusIcon, PencilSimpleIcon, PlusIcon } from '@phosphor-icons/react'
 import { useSearchParams } from 'react-router'
 
 import { PageHeader } from '@/components/app/app-layout'
@@ -14,6 +14,7 @@ import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
+import { Textarea } from '@/components/ui/textarea'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { errorMessage, fieldErrors } from '@/lib/errors'
 import { toast } from '@/lib/toast'
@@ -37,6 +38,7 @@ export default function Lists() {
   const [params, setParams] = useSearchParams()
   const type = (params.get('type') as ListType) || 'department'
   const [editing, setEditing] = useState<LookupRow | 'new' | null>(null)
+  const [bulkOpen, setBulkOpen] = useState(false)
 
   const query = useQuery({
     queryKey: ['lookups', type],
@@ -95,6 +97,9 @@ export default function Lists() {
         title="Departments & designations"
         description="The lists people's department and designation are chosen from, so reports group correctly. Renaming updates everyone who has it; switching one off hides it from forms but keeps it on existing people."
       >
+        <Button size="sm" variant="outline" onClick={() => setBulkOpen(true)}>
+          <ListPlusIcon /> Bulk add
+        </Button>
         <Button size="sm" onClick={() => setEditing('new')}>
           <PlusIcon /> Add {LABEL[type].toLowerCase()}
         </Button>
@@ -111,6 +116,7 @@ export default function Lists() {
       ) : (
         <DataTable table={table} onRowClick={(l) => setEditing(l)} emptyMessage={`No ${LABEL[type].toLowerCase()}s yet — add the first one.`} />
       )}
+      {bulkOpen && <BulkLookupDialog type={type} onClose={() => setBulkOpen(false)} onSaved={invalidate} />}
       {editing !== null && <LookupDialog type={type} lookup={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={invalidate} />}
     </>
   )
@@ -162,6 +168,63 @@ function LookupDialog({ type, lookup, onClose, onSaved }: { type: ListType; look
             </Button>
             <Button type="submit" disabled={save.isPending || !name.trim() || name.trim() === lookup?.name}>
               {save.isPending && <Spinner />} {lookup ? 'Rename' : 'Add'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function BulkLookupDialog({ type, onClose, onSaved }: { type: ListType; onClose: () => void; onSaved: () => void }) {
+  const [text, setText] = useState('')
+  const names = text
+    .split(/\r?\n/)
+    .map((n) => n.trim())
+    .filter(Boolean)
+  const plural = `${LABEL[type].toLowerCase()}s`
+
+  const save = useMutation({
+    mutationFn: async () => (await api.post<{ created: string[]; skipped: number }>('/lookups/bulk', { type, names })).data,
+    onSuccess: ({ created, skipped }) => {
+      onSaved()
+      toast.success(
+        created.length ? `${created.length} ${created.length === 1 ? LABEL[type].toLowerCase() : plural} added` : `No new ${plural}`,
+        skipped ? `${skipped} already in the list ${skipped === 1 ? 'was' : 'were'} skipped.` : undefined,
+      )
+      onClose()
+    },
+  })
+  const errors = fieldErrors(save.error)
+  const error = errors.names?.[0] ?? Object.entries(errors).find(([k]) => k.startsWith('names.'))?.[1][0]
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Bulk add {plural}</DialogTitle>
+          <DialogDescription>One per line — paste a column straight from Excel. Names already in the list are skipped.</DialogDescription>
+        </DialogHeader>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            save.mutate()
+          }}
+        >
+          <FieldGroup>
+            <Field data-invalid={Boolean(error)}>
+              <FieldLabel htmlFor="lookup-names">{LABEL[type]}s</FieldLabel>
+              <Textarea id="lookup-names" autoFocus rows={10} value={text} onChange={(e) => setText(e.target.value)} placeholder={type === 'department' ? 'Finance\nSales\nHR' : 'Analyst\nAssociate\nManager'} />
+              {error && <FieldError>{error}</FieldError>}
+            </Field>
+            {save.error && !Object.keys(errors).length && <FieldError>{errorMessage(save.error)}</FieldError>}
+          </FieldGroup>
+          <DialogFooter className="mt-4">
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={save.isPending || !names.length}>
+              {save.isPending && <Spinner />} Add {names.length || ''}
             </Button>
           </DialogFooter>
         </form>
