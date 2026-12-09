@@ -4,6 +4,7 @@ use App\Models\AuditLog;
 use App\Models\Candidate;
 use App\Models\CandidateAnswer;
 use App\Models\Category;
+use App\Models\EmployeeIdChange;
 use App\Models\Lookup;
 use App\Models\Question;
 use App\Models\QuestionOption;
@@ -11,12 +12,14 @@ use App\Models\Result;
 use App\Models\Test;
 use App\Models\TestEvent;
 use App\Models\TestProfile;
+use App\Models\TestProfileCategory;
 use App\Models\User;
 use App\Services\TestGenerationService;
 use Illuminate\Support\Facades\Storage;
 
 beforeEach(function () {
     Storage::fake('public');
+    Storage::fake('uploads');
 
     $this->user = User::factory()->create();
     $category = Category::factory()->create(['is_active' => true]);
@@ -27,7 +30,9 @@ beforeEach(function () {
 
     Lookup::create(['type' => 'department', 'name' => 'Finance']);
     Lookup::create(['type' => 'department', 'name' => 'Old Dept']);
-    $this->person = Candidate::factory()->create(['employee_id' => 'E-1', 'department' => 'Finance']);
+    $this->person = Candidate::factory()->create(['employee_id' => 'E-1', 'cnic' => '35202-1234567-1', 'department' => 'Finance', 'cv_path' => 'cvs/e1.pdf']);
+    $this->person->employeeIdChanges()->create(['old_employee_id' => null, 'new_employee_id' => 'E-1', 'reason' => 'Hired']);
+    Storage::disk('uploads')->put('cvs/e1.pdf', 'x');
 
     $test = app(TestGenerationService::class)->generateFromProfile($this->profile->load('categories'), $this->person->name, null, $this->person->id);
     CandidateAnswer::create(['test_id' => $test->id, 'question_id' => $this->question->id, 'answer_image_path' => 'answers/a.png']);
@@ -36,7 +41,7 @@ beforeEach(function () {
     TestEvent::insert(['test_id' => $test->id, 'type' => 'tab_hidden', 'occurred_at' => now(), 'created_at' => now()]);
 });
 
-it('deletes test data and keeps the question bank, users, people, profiles and lists in use', function () {
+it('deletes tests, people, profiles and lists, and keeps the question bank, users and audit log', function () {
     $this->artisan('app:purge-data')
         ->expectsQuestion('Type DELETE to continue', 'DELETE')
         ->assertSuccessful();
@@ -49,9 +54,13 @@ it('deletes test data and keeps the question bank, users, people, profiles and l
         ->and(Question::count())->toBe(1)
         ->and(QuestionOption::count())->toBe(1)
         ->and(User::count())->toBe(1)
-        ->and($this->person->fresh())->not->toBeNull()
-        ->and(TestProfile::count())->toBe(1)
-        ->and(Lookup::pluck('name')->all())->toBe(['Finance'])
+        ->and(Candidate::count())->toBe(0)
+        ->and(EmployeeIdChange::count())->toBe(0)
+        ->and(Storage::disk('uploads')->exists('cvs/e1.pdf'))->toBeFalse()
+        ->and(TestProfile::count())->toBe(0)
+        ->and(TestProfileCategory::count())->toBe(0)
+        ->and(Lookup::count())->toBe(0)
+        ->and(Category::count())->toBe(1)
         ->and(AuditLog::where('action', 'purged')->exists())->toBeTrue();
 });
 
@@ -60,5 +69,5 @@ it('deletes nothing unless confirmed', function () {
         ->expectsQuestion('Type DELETE to continue', 'no')
         ->assertFailed();
 
-    expect(Test::count())->toBe(1)->and(Lookup::count())->toBe(2);
+    expect(Test::count())->toBe(1)->and(Candidate::count())->toBe(1)->and(TestProfile::count())->toBe(1)->and(Lookup::count())->toBe(2);
 });
