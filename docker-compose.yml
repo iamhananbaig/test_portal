@@ -23,6 +23,8 @@ x-api: &api
     APP_KEY: ${APP_KEY:?set APP_KEY in .env}
     JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
     APP_URL: ${APP_URL:-http://localhost}
+    # Times in emails, and what the server stores (e.g. Asia/Karachi). The web pages show each user's local time.
+    APP_TIMEZONE: ${APP_TIMEZONE:-UTC}
     # Links in candidate emails point here: the public hostname
     FRONTEND_URL: ${APP_URL:-http://localhost}
     LOG_CHANNEL: stderr

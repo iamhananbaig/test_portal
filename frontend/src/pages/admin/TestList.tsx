@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { MagnifyingGlassIcon, PlusIcon } from '@phosphor-icons/react'
+import { MagnifyingGlassIcon, PlusIcon, UsersThreeIcon } from '@phosphor-icons/react'
 
 import { PageHeader } from '@/components/app/app-layout'
 import { Can } from '@/components/app/can'
@@ -121,9 +121,12 @@ export default function TestList() {
         description="Every test issued to a candidate. Click a test to see it — including live progress while the candidate is answering."
       >
         <Can perm="manage">
-        <Button size="sm" nativeButton={false} render={<Link to="/admin/tests/new" />}>
-          <PlusIcon /> Create test
-        </Button>
+          <Button size="sm" variant="outline" nativeButton={false} render={<Link to="/admin/tests/bulk" />}>
+            <UsersThreeIcon /> Bulk issue
+          </Button>
+          <Button size="sm" nativeButton={false} render={<Link to="/admin/tests/new" />}>
+            <PlusIcon /> Create test
+          </Button>
         </Can>
       </PageHeader>
 

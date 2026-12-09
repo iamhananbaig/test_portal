@@ -59,7 +59,10 @@ return [
             'prefix_indexes' => true,
             'strict' => true,
             'engine' => null,
-            'timezone' => '+00:00',
+            // The MySQL session must use the app's timezone, or TIMESTAMP columns are converted twice
+            // (and DEFAULT CURRENT_TIMESTAMP disagrees with now()). An offset needs no MySQL time zone
+            // tables; it is fixed when config is cached, which is fine for zones without DST (e.g. Asia/Karachi).
+            'timezone' => (new DateTimeImmutable('now', new DateTimeZone(env('APP_TIMEZONE', 'UTC'))))->format('P'),
             'options' => extension_loaded('pdo_mysql') ? array_filter([
                 Mysql::ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
             ]) : [],

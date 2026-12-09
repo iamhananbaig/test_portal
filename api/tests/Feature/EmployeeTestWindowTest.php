@@ -190,3 +190,23 @@ it('keeps an extended deadline after the opening time', function () {
         ->assertUnprocessable()
         ->assertJsonValidationErrors('start_by');
 });
+
+it('stores browser (UTC) times correctly when the app runs in another timezone', function () {
+    config(['app.timezone' => 'Asia/Karachi']);
+    date_default_timezone_set('Asia/Karachi');
+
+    try {
+        $opens = now('UTC')->addDays(2)->startOfHour();
+
+        $this->withHeaders($this->headers)->postJson('/api/tests/generate-bulk', [
+            'test_profile_id' => $this->profile->id,
+            'candidate_ids' => [$this->employee->id],
+            'available_from' => $opens->toISOString(), // "…Z", as the browser sends it
+        ])->assertCreated();
+
+        $test = Test::where('candidate_id', $this->employee->id)->sole();
+        expect($test->available_from->getTimestamp())->toBe($opens->getTimestamp());
+    } finally {
+        date_default_timezone_set('UTC');
+    }
+});

@@ -32,6 +32,7 @@ const Users = lazy(() => import('@/pages/admin/Users'))
 const AuditLog = lazy(() => import('@/pages/admin/AuditLog'))
 const Lists = lazy(() => import('@/pages/admin/Lists'))
 const BulkPeopleUpdate = lazy(() => import('@/pages/admin/BulkPeopleUpdate'))
+const BulkIssueTests = lazy(() => import('@/pages/admin/BulkIssueTests'))
 const CandidateLogin = lazy(() => import('@/pages/candidate/CandidateLogin'))
 const CandidateInstructions = lazy(() => import('@/pages/candidate/CandidateInstructions'))
 const CandidateTest = lazy(() => import('@/pages/candidate/CandidateTest'))
@@ -86,6 +87,7 @@ export default function App() {
                     <Route path="candidates/:id/edit" element={<CandidateForm />} />
                     <Route path="tests" element={<TestList />} />
                     <Route path="tests/new" element={<TestCreate />} />
+                    <Route path="tests/bulk" element={<BulkIssueTests />} />
                     <Route path="tests/:id" element={<TestDetail />} />
                     <Route path="marking" element={<Marking />} />
                     <Route path="marking/:id" element={<MarkingDetail />} />
