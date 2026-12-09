@@ -121,6 +121,8 @@ class ResultController extends Controller
                 'candidate_id' => $test->candidate_id,
                 'candidate_email' => $test->candidate?->email,
                 'candidate_phone' => $test->candidate?->phone,
+                'title' => $test->title,
+                'available_from' => $test->available_from,
                 'expires_at' => $test->expires_at,
                 'remaining_seconds' => $test->status === 'in_progress' && $test->expires_at
                     ? max(0, (int) now()->diffInSeconds($test->expires_at, false))

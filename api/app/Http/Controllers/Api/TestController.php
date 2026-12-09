@@ -15,6 +15,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\ResourceCollection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Validation\ValidationException;
 
 class TestController extends Controller
 {
@@ -28,6 +29,7 @@ class TestController extends Controller
             'candidate_name' => ['required', 'string', 'max:255'],
             'candidate_cnic' => ['nullable', 'string', 'max:15'],
             'candidate_id' => ['nullable', 'exists:candidates,id'],
+            'available_from' => ['nullable', 'date'],
             'start_by' => ['nullable', 'date', 'after:now'],
             'force' => ['sometimes', 'boolean'],
         ];
@@ -53,7 +55,7 @@ class TestController extends Controller
             ], 409);
         }
 
-        $startBy = isset($validated['start_by']) ? Carbon::parse($validated['start_by']) : null;
+        [$availableFrom, $startBy] = $this->window($validated);
 
         try {
             $test = $usesProfile
@@ -63,6 +65,7 @@ class TestController extends Controller
                     $validated['candidate_cnic'] ?? null,
                     $validated['candidate_id'] ?? null,
                     $startBy,
+                    $availableFrom,
                 )
                 : $this->testService->generate(
                     $validated['candidate_name'],
@@ -72,6 +75,7 @@ class TestController extends Controller
                     null,
                     $validated['candidate_id'] ?? null,
                     [
+                        'available_from' => $availableFrom,
                         'start_by' => $startBy,
                         'pass_percent' => $validated['pass_percent'] ?? null,
                         'shuffle_options' => $request->boolean('shuffle_options', true),
@@ -98,16 +102,17 @@ class TestController extends Controller
             'test_profile_id' => ['required', 'exists:test_profiles,id'],
             'candidate_ids' => ['required', 'array', 'min:1', 'max:200'],
             'candidate_ids.*' => ['integer', 'distinct', 'exists:candidates,id'],
+            'available_from' => ['nullable', 'date'],
             'start_by' => ['nullable', 'date', 'after:now'],
             'force' => ['sometimes', 'boolean'],
         ]);
 
         $profile = TestProfile::with('categories')->findOrFail($validated['test_profile_id']);
         $people = Candidate::whereIn('id', $validated['candidate_ids'])->orderBy('name')->get();
-        $startBy = isset($validated['start_by']) ? Carbon::parse($validated['start_by']) : null;
+        [$availableFrom, $startBy] = $this->window($validated);
         $force = $request->boolean('force');
 
-        $results = $people->map(function (Candidate $person) use ($profile, $startBy, $force) {
+        $results = $people->map(function (Candidate $person) use ($profile, $startBy, $availableFrom, $force) {
             $row = ['candidate_id' => $person->id, 'name' => $person->name, 'employee_id' => $person->employee_id, 'email' => $person->email, 'phone' => $person->phone, 'test' => null, 'error' => null];
 
             if (! $force && ($active = $this->activeTestFor($person->id))) {
@@ -115,8 +120,8 @@ class TestController extends Controller
             }
 
             try {
-                $test = $this->testService->generateFromProfile($profile, $person->name, $person->cnic, $person->id, $startBy);
-                $row['test'] = ['id' => $test->id, 'test_id' => $test->test_id, 'expires_at' => $test->expires_at];
+                $test = $this->testService->generateFromProfile($profile, $person->name, $person->cnic, $person->id, $startBy, $availableFrom);
+                $row['test'] = ['id' => $test->id, 'test_id' => $test->test_id, 'available_from' => $test->available_from, 'expires_at' => $test->expires_at];
             } catch (InsufficientQuestionsException|\InvalidArgumentException $e) {
                 $row['error'] = $e->getMessage();
             }
@@ -143,6 +148,10 @@ class TestController extends Controller
             return response()->json(['message' => 'Only tests that have not been started can be extended.'], 422);
         }
 
+        if ($test->available_from && Carbon::parse($validated['start_by'])->lessThanOrEqualTo($test->available_from)) {
+            throw ValidationException::withMessages(['start_by' => 'Must be after the test opens ('.$test->available_from->format('d-M-Y, g:i A').').']);
+        }
+
         $test->update(['status' => 'ready', 'expires_at' => Carbon::parse($validated['start_by']), 'reminded_at' => null]);
 
         return response()->json(['message' => 'Start window extended.', 'data' => new TestResource($test->fresh())]);
@@ -166,6 +175,24 @@ class TestController extends Controller
         Audit::log('emailed', "Sent Test ID to {$email}", $test);
 
         return response()->json(['message' => "Sent to {$email}.", 'data' => new TestResource($test->fresh())]);
+    }
+
+    /**
+     * The start window from validated input: [opens at, must be started by]. Either may be null
+     * (open now / the default window length).
+     *
+     * @return array{0: ?Carbon, 1: ?Carbon}
+     */
+    private function window(array $validated): array
+    {
+        $availableFrom = isset($validated['available_from']) ? Carbon::parse($validated['available_from']) : null;
+        $startBy = isset($validated['start_by']) ? Carbon::parse($validated['start_by']) : null;
+
+        if ($availableFrom && $startBy && $startBy->lessThanOrEqualTo($availableFrom)) {
+            throw ValidationException::withMessages(['start_by' => 'Must be after the time the test opens.']);
+        }
+
+        return [$availableFrom, $startBy];
     }
 
     private function activeTestFor(int $candidateId): ?Test

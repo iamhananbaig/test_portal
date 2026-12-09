@@ -298,7 +298,7 @@ it('ignores events once the test is over', function () {
 
 it('auto-marks a candidate as hired when an employee ID is saved', function () {
     $id = $this->withHeaders($this->headers)
-        ->postJson('/api/candidates', ['name' => 'Direct Hire', 'employee_id' => 'EMP-77'])
+        ->postJson('/api/candidates', ['name' => 'Direct Hire', 'employee_id' => 'EMP-77', 'cnic' => '35202-7777777-7'])
         ->assertCreated()
         ->assertJsonPath('data.employment_status', 'probation')
         ->assertJsonPath('data.hired_on', now()->toDateString())

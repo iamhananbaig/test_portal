@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Candidate;
 use App\Models\CandidateAnswer;
 use App\Models\Test;
 use App\Models\TestEvent;
@@ -47,10 +48,60 @@ class CandidateController extends Controller
             return response()->json(['message' => 'This test has already been completed.', 'status' => 'completed'], 409);
         }
 
+        if ($test->notOpenYet()) {
+            return $this->notOpenYetResponse($test);
+        }
+
         return response()->json([
             'status' => $test->status,
             'candidate_name' => $test->candidate_name,
             'test_id' => $test->test_id,
+        ]);
+    }
+
+    /**
+     * Employees sign in with their employee ID and CNIC instead of a Test ID: list the tests issued
+     * to them that can be taken now or later (in progress, open, or not open yet). The same reply is
+     * given for an unknown ID, a CNIC that doesn't match, and an ID with nothing to take, so neither
+     * can be probed.
+     */
+    public function employeeTests(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'employee_id' => ['required', 'string', 'max:50'],
+            'cnic' => ['required', 'string', 'regex:/^\d{5}-\d{7}-\d$/'],
+        ], ['cnic.regex' => 'CNIC must look like 35202-1234567-1.']);
+
+        $person = Candidate::where('employee_id', trim($validated['employee_id']))
+            ->where('cnic', $validated['cnic'])
+            ->where('employment_status', '!=', Candidate::STATUS_LEFT)
+            ->first();
+
+        $tests = $person
+            ? $person->tests()
+                ->withCount('test_questions')
+                ->where(fn ($q) => $q->where('status', 'in_progress')
+                    ->orWhere(fn ($q) => $q->where('status', 'ready')->where('expires_at', '>', now())))
+                ->orderByRaw('coalesce(available_from, created_at)')
+                ->get()
+            : collect();
+
+        if ($tests->isEmpty()) {
+            return response()->json(['message' => 'No tests found for this employee ID and CNIC. Check both, or ask HR whether a test has been issued to you.'], 404);
+        }
+
+        return response()->json([
+            'name' => $person->name,
+            'tests' => $tests->map(fn (Test $test) => [
+                'test_id' => $test->test_id,
+                'title' => $test->title,
+                'status' => $test->status,
+                'duration_minutes' => $test->duration_minutes,
+                'question_count' => $test->test_questions_count,
+                'available_from' => $test->available_from?->toISOString(),
+                'start_by' => $test->status === 'ready' ? $test->expires_at?->toISOString() : null,
+                'is_open' => ! $test->notOpenYet(),
+            ])->values(),
         ]);
     }
 
@@ -69,10 +120,13 @@ class CandidateController extends Controller
 
         return response()->json([
             'test_id' => $test->test_id,
+            'title' => $test->title,
             'candidate_name' => $test->candidate_name,
             'duration_minutes' => $test->duration_minutes,
             'total_marks' => $test->total_marks,
             'status' => $test->status,
+            'available_from' => $test->available_from?->toISOString(),
+            'start_by' => $test->status === 'ready' ? $test->expires_at?->toISOString() : null,
             'require_fullscreen' => (bool) $test->require_fullscreen,
             'category_breakdown' => $categoryBreakdown,
         ]);
@@ -92,6 +146,10 @@ class CandidateController extends Controller
 
         if (! in_array($test->status, ['ready'])) {
             return response()->json(['message' => 'Test cannot be started.'], 422);
+        }
+
+        if ($test->notOpenYet()) {
+            return $this->notOpenYetResponse($test);
         }
 
         $now = now();
@@ -383,6 +441,16 @@ class CandidateController extends Controller
             'remaining_seconds' => (int) $remainingSeconds,
             'candidate_name' => $test->candidate_name,
         ]);
+    }
+
+    private function notOpenYetResponse(Test $test): JsonResponse
+    {
+        return response()->json([
+            // The portal shows available_from in the person's own time zone.
+            'message' => "This test isn't open yet.",
+            'status' => 'not_open',
+            'available_from' => $test->available_from->toISOString(),
+        ], 423);
     }
 
     private function autoSubmit(Test $test): Test

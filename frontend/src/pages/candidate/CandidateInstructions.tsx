@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { ArrowLeftIcon, ClockIcon, ListNumbersIcon, PlayIcon, TrophyIcon } from '@phosphor-icons/react'
+import { ArrowLeftIcon, ClockIcon, LockSimpleIcon, ListNumbersIcon, PlayIcon, TrophyIcon } from '@phosphor-icons/react'
 
 import { CandidateShell } from '@/components/app/candidate-shell'
 import { ErrorAlert, Loading } from '@/components/app/shared'
@@ -9,16 +9,19 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Spinner } from '@/components/ui/spinner'
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { formatMarks } from '@/lib/utils'
+import { formatDateTime, formatMarks } from '@/lib/utils'
 import { candidateApi } from '@/services/api'
 
 interface InstructionsData {
   test_id: string
+  title: string | null
   candidate_name: string
   duration_minutes: number
   total_marks: number
   status: string
   require_fullscreen?: boolean
+  available_from: string | null
+  start_by: string | null
   category_breakdown: { category: string; count: number; marks: number }[]
 }
 
@@ -42,6 +45,16 @@ export default function CandidateInstructions() {
     queryFn: async () => (await candidateApi.get<InstructionsData>(`/candidate/${testId}/instructions`)).data,
     retry: false,
   })
+
+  // Scheduled tests: "Start" unlocks by itself when the window opens.
+  const opensAt = query.data?.available_from ? new Date(query.data.available_from).getTime() : 0
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (opensAt <= now) return
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(opensAt - now + 500, 2 ** 31 - 1))
+    return () => window.clearTimeout(timer)
+  }, [opensAt, now])
+  const notOpen = opensAt > now
 
   const start = useMutation({
     mutationFn: () => candidateApi.post(`/candidate/${testId}/start`),
@@ -84,7 +97,11 @@ export default function CandidateInstructions() {
         <div className="border-b p-5">
           <p className="text-sm text-muted-foreground">Welcome,</p>
           <h1 className="text-lg font-semibold">{data.candidate_name}</h1>
-          <p className="mt-0.5 font-mono text-xs text-muted-foreground">{data.test_id}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {data.title && <span className="font-medium text-foreground">{data.title} · </span>}
+            <span className="font-mono">{data.test_id}</span>
+            {data.start_by && <span> · start by {formatDateTime(data.start_by)}</span>}
+          </p>
           <div className="mt-4 grid grid-cols-3 gap-2 text-center">
             <Fact icon={<ClockIcon />} label="Time" value={`${data.duration_minutes} min`} />
             <Fact icon={<ListNumbersIcon />} label="Questions" value={String(questionCount)} />
@@ -140,6 +157,15 @@ export default function CandidateInstructions() {
             </ol>
           </section>
 
+          {notOpen && (
+            <p className="flex items-center gap-2 rounded-md border bg-muted/40 p-3 text-sm">
+              <LockSimpleIcon className="size-4 shrink-0 text-muted-foreground" />
+              <span>
+                This test opens <span className="font-medium">{formatDateTime(data.available_from)}</span>. You can start it from then — this page unlocks by itself.
+              </span>
+            </p>
+          )}
+
           <ErrorAlert error={start.error} />
 
           <label className="flex items-start gap-2 rounded-md border bg-muted/40 p-3 text-sm">
@@ -153,7 +179,7 @@ export default function CandidateInstructions() {
             <Button variant="ghost" nativeButton={false} render={<Link to="/candidate" />}>
               <ArrowLeftIcon /> Back
             </Button>
-            <Button size="lg" disabled={!agreed || start.isPending} onClick={() => start.mutate()}>
+            <Button size="lg" disabled={!agreed || notOpen || start.isPending} onClick={() => start.mutate()}>
               {start.isPending ? <Spinner /> : <PlayIcon weight="fill" />} Start test
             </Button>
           </div>

@@ -2,12 +2,15 @@
 
 namespace App\Http\Requests;
 
+use App\Http\Requests\Concerns\RequiresCnicForEmployees;
 use App\Models\Candidate;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 class UpdateCandidateRequest extends FormRequest
 {
+    use RequiresCnicForEmployees;
+
     public function authorize(): bool
     {
         return true;
@@ -27,7 +30,7 @@ class UpdateCandidateRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:255'],
             // Hiring tests usually happen before a CNIC is collected.
-            'cnic' => ['nullable', 'string', 'regex:/^\d{5}-\d{7}-\d$/', Rule::unique('candidates', 'cnic')->ignore($this->route('candidate'))],
+            'cnic' => ['nullable', $this->cnicRequiredForEmployees(), 'string', 'regex:/^\d{5}-\d{7}-\d$/', Rule::unique('candidates', 'cnic')->ignore($this->route('candidate'))],
             'employee_id' => ['nullable', 'string', 'max:50', Rule::unique('candidates', 'employee_id')->ignore($this->route('candidate'))],
             'employee_id_reason' => ['nullable', 'string', 'max:255'],
             'department' => ['nullable', 'string', 'max:255', Rule::exists('lookups', 'name')->where('type', 'department')],
@@ -49,6 +52,7 @@ class UpdateCandidateRequest extends FormRequest
             'department.exists' => 'Choose a department from the list (add new ones under Settings → Departments).',
             'designation.exists' => 'Choose a designation from the list (add new ones under Settings → Designations).',
             'cnic.regex' => 'CNIC must look like 35202-1234567-1.',
+            'cnic.required' => $this->cnicRequiredMessage(),
             'cnic.unique' => 'Another person already has this CNIC.',
             'employee_id.unique' => 'Another person already has this employee ID.',
         ];

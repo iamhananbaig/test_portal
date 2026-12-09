@@ -18,6 +18,8 @@ export interface ShareableTest {
   test_id: string
   candidate_name: string
   duration_minutes: number
+  title?: string | null
+  available_from?: string | null
   expires_at: string | null
   candidate_email?: string | null
   candidate_phone?: string | null

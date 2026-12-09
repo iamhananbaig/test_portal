@@ -30,7 +30,7 @@ class SendTestReminders extends Command
             ->whereBetween('expires_at', [now(), now()->addHours($hours)])
             ->each(function (Test $test) use (&$sent) {
                 // Short windows (e.g. an hour) need no reminder.
-                if (! $test->candidate?->email || $test->created_at->diffInHours($test->expires_at) < 6) {
+                if (! $test->candidate?->email || ($test->available_from ?? $test->created_at)->diffInHours($test->expires_at) < 6) {
                     return;
                 }
                 Mail::to($test->candidate->email)->queue(new TestReminder($test));

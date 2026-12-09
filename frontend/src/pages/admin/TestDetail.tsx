@@ -37,6 +37,8 @@ interface TestInfo {
   started_at: string | null
   submitted_at: string | null
   submission_method: string | null
+  title: string | null
+  available_from: string | null
   expires_at: string | null
   pass_percent: number | null
   passed: boolean | null
@@ -163,7 +165,8 @@ export default function TestDetail() {
               {test.test_id}
               <CopyButton value={test.test_id} label="Copy test ID" />
             </span>
-            <span>· {test.candidate_cnic}</span>
+            {test.title && <span>· {test.title}</span>}
+            {test.candidate_cnic && <span>· {test.candidate_cnic}</span>}
             <StatusBadge status={test.status} />
             {test.passed !== null && (
               <span className={cn('inline-flex h-5 items-center rounded px-1.5 text-[0.7rem] font-semibold', test.passed ? tones.green : tones.red)}>
@@ -423,6 +426,8 @@ function LiveProgress({ test, progress, fetchedAt }: { test: TestInfo; progress:
 function NotStarted({ test }: { test: TestInfo }) {
   const can = useCan()
   const expired = test.status === 'expired'
+  const [now] = useState(() => Date.now())
+  const notOpen = !expired && test.available_from !== null && new Date(test.available_from).getTime() > now
   const [extending, setExtending] = useState(false)
 
   return (
@@ -431,11 +436,13 @@ function NotStarted({ test }: { test: TestInfo }) {
         <div className="flex flex-wrap items-center gap-3">
           <HourglassIcon className="size-6 text-muted-foreground" />
           <div className="flex-1">
-            <div className="font-medium">{expired ? 'Expired before it was started' : 'Waiting for the candidate to start'}</div>
+            <div className="font-medium">{expired ? 'Expired before it was started' : notOpen ? 'Scheduled' : 'Waiting for the candidate to start'}</div>
             <div className="text-sm text-muted-foreground">
               {expired
                 ? `The start window ended ${formatDateTime(test.expires_at)}. Extend it to let them start.`
-                : `They have until ${formatDateTime(test.expires_at)} to start. Once started they get ${test.duration_minutes} minutes.`}
+                : notOpen
+                  ? `Opens ${formatDateTime(test.available_from)}; must be started by ${formatDateTime(test.expires_at)}. Once started they get ${test.duration_minutes} minutes.`
+                  : `They have until ${formatDateTime(test.expires_at)} to start. Once started they get ${test.duration_minutes} minutes.`}
             </div>
           </div>
           {can('manage') && (

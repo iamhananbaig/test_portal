@@ -14,12 +14,21 @@ export function whatsappNumber(phone: string | null | undefined): string | null 
   return digits.length >= 10 ? digits : null
 }
 
-export function invitationText(test: { test_id: string; candidate_name: string; duration_minutes: number; expires_at: string | null }): string {
+export function invitationText(test: {
+  test_id: string
+  title?: string | null
+  candidate_name: string
+  duration_minutes: number
+  available_from?: string | null
+  expires_at: string | null
+}): string {
   return [
     `Hello ${test.candidate_name},`,
     `Your online test is ready.`,
+    test.title ? `Test: ${test.title}` : null,
     `Test ID: ${test.test_id}`,
     `Time allowed: ${test.duration_minutes} minutes`,
+    test.available_from ? `Opens: ${formatDateTime(test.available_from)}` : null,
     test.expires_at ? `Start by: ${formatDateTime(test.expires_at)}` : null,
     `Open: ${candidateLink(test.test_id)}`,
   ]

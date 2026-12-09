@@ -12,6 +12,7 @@ class TestResource extends JsonResource
         return [
             'id' => $this->id,
             'test_id' => $this->test_id,
+            'title' => $this->title,
             'candidate_name' => $this->candidate_name,
             'candidate_cnic' => $this->candidate_cnic,
             'candidate_id' => $this->candidate_id,
@@ -24,6 +25,7 @@ class TestResource extends JsonResource
             'status' => $this->status,
             'created_at' => $this->created_at,
             'started_at' => $this->started_at,
+            'available_from' => $this->available_from,
             'expires_at' => $this->expires_at,
             'ends_at' => $this->ends_at,
             'submitted_at' => $this->submitted_at,
