@@ -194,11 +194,11 @@ docker run --rm -v test-portal_storage:/s -v /backups:/b alpine tar czf /b/test_
 | Laravel command | `docker compose exec app php artisan <command>` |
 | Restart | `docker compose restart` |
 | Stop | `docker compose down` (never `-v`: it deletes the images volume) |
-| Start fresh | `docker compose exec app php artisan app:purge-data` (back up first; see below) |
+| Start fresh | `docker compose exec app php artisan app:purge-data` (back up first; keeps only question bank, users, audit log) |
 
 ## Deleting old test data
 
-`app:purge-data` deletes every test and what hangs off it: issued questions, answers and answer images, results, tab-switch logs, queued emails, and department / designation entries no one uses. It keeps the question bank, users, people (with employee-ID history and CVs), test profiles, and the audit log, and adds an audit entry for the purge. It shows the counts and asks you to type `DELETE` first.
+`app:purge-data` deletes everything except the question bank and users: every test with its issued questions, answers and answer images, results and tab-switch logs; all people (candidates and employees) with their employee-ID history and CVs; test profiles; the department / designation lists; and queued emails. The audit log is kept, with an entry for the purge. It shows the counts and asks you to type `DELETE` first.
 
 ```bash
 mysqldump --single-transaction -u root -p test_portal | gzip > ~/test_portal_before_purge_$(date +%F).sql.gz
